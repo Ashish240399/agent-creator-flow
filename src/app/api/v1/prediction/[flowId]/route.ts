@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { runAgentflow, type ChatHistoryItem } from "@/lib/agentflow/engine";
 import { AppError, errorResponse } from "@/lib/server/errors";
-import { getPublicFlow } from "@/lib/server/flows";
+import { getFlow } from "@/lib/server/flows";
+import { getSession } from "@/lib/server/session";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -87,7 +88,9 @@ export async function POST(request: Request, { params }: RouteContext) {
       return Response.json({ error: "Request body must be valid JSON" }, { status: 400 });
     }
     const input = requestSchema.parse(body);
-    const flow = await getPublicFlow(flowId);
+    const session = await getSession();
+    if (!session) return Response.json({ error: "Authentication required" }, { status: 401 });
+    const flow = await getFlow(session.workspaceId, flowId);
     if (!flow) return Response.json({ error: "Flow not found" }, { status: 404 });
 
     const chatId = input.chatId || randomUUID();
