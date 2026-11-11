@@ -6,7 +6,7 @@ A clean-room visual agent builder based on the attached Flowise-equivalent PRD. 
 
 1. Use Node.js 20 or newer.
 2. Run `npm ci`.
-3. Copy `.env.example` to `.env.local` and fill in the values when the MongoDB URI and OpenAI key are available.
+3. Copy `.env.example` to `.env.local`, add the MongoDB URI and OpenAI key when available, and set `APP_SESSION_SECRET` to a random value with at least 32 characters.
 4. Run `npm run dev`.
 
 Environment values are server-only. Never commit `.env.local` or provider secrets.
