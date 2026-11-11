@@ -18,7 +18,10 @@ export async function getDatabase(): Promise<Db> {
       maxPoolSize: 10,
       serverSelectionTimeoutMS: 8_000,
     });
-    globalMongo.__agentCreatorMongoClient = client.connect();
+    globalMongo.__agentCreatorMongoClient = client.connect().catch((error: unknown) => {
+      globalMongo.__agentCreatorMongoClient = undefined;
+      throw error;
+    });
   }
 
   return (await globalMongo.__agentCreatorMongoClient).db(databaseName);

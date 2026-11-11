@@ -34,6 +34,10 @@ export async function getFlow(workspaceId: string, flowId: string): Promise<Flow
   return (await flowCollection()).findOne({ workspaceId, id: flowId });
 }
 
+export async function getPublicFlow(flowId: string): Promise<FlowRecord | null> {
+  return (await flowCollection()).findOne({ id: flowId });
+}
+
 export async function createFlow(
   workspaceId: string,
   input: z.infer<typeof flowInputSchema>,
