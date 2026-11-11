@@ -138,10 +138,10 @@ async function streamModelResponse(
   if (!apiKey) throw new AppError("OPENAI_API_KEY is not configured on the server", 503);
 
   const config = nodeConfig(node);
-  const modelName = stringConfig(config, "model", "gpt-4o-mini");
+  const modelName = stringConfig(config, "model", "gpt-6-luna");
   const systemPrompt = stringConfig(config, "systemPrompt", "You are a helpful assistant.");
-  const temperatureValue = config.temperature;
-  const temperature = typeof temperatureValue === "number" ? temperatureValue : 0.2;
+  const reasoningValue = config.reasoningEffort;
+  const reasoningEffort = reasoningValue === "medium" || reasoningValue === "high" ? reasoningValue : "low";
   const maxTokensValue = config.maxTokens;
   const maxTokens = typeof maxTokensValue === "number" ? maxTokensValue : 1200;
 
@@ -152,9 +152,10 @@ async function streamModelResponse(
   const model = new ChatOpenAI({
     apiKey,
     model: modelName,
-    temperature: Math.min(2, Math.max(0, temperature)),
     maxTokens: Math.min(4096, Math.max(1, maxTokens)),
     streaming: true,
+    useResponsesApi: true,
+    reasoning: { effort: reasoningEffort },
   });
   const messages = [
     new SystemMessage(systemPrompt),
