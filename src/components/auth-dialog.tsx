@@ -1,6 +1,18 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { ArrowRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type AuthDialogProps = {
   open: boolean;
@@ -15,8 +27,6 @@ export function AuthDialog({ open, onClose, onAuthenticated }: AuthDialogProps) 
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  if (!open) return null;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -42,45 +52,94 @@ export function AuthDialog({ open, onClose, onAuthenticated }: AuthDialogProps) 
     }
   }
 
+  function changeMode(value: string) {
+    if (value === "login" || value === "register") {
+      setMode(value);
+      setError("");
+    }
+  }
+
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <section className="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title">
-        <button className="icon-button auth-dialog__close" onClick={onClose} aria-label="Close sign in dialog" type="button">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" /></svg>
-        </button>
-        <div className="auth-dialog__mark">A</div>
-        <p className="eyebrow">YOUR WORKSPACE</p>
-        <h2 id="auth-title">{mode === "register" ? "Create your workspace" : "Welcome back"}</h2>
-        <p className="auth-dialog__intro">Save flows and keep your agent projects together.</p>
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
+      <DialogContent className="w-full max-w-[400px] gap-0 rounded-2xl p-6 sm:p-7">
+        <DialogHeader className="gap-0 text-left">
+          <div className="mb-5 grid size-10 place-items-center rounded-xl bg-primary text-lg font-bold text-primary-foreground shadow-sm">
+            A
+          </div>
+          <p className="text-[10px] font-semibold tracking-[0.14em] text-muted-foreground">YOUR WORKSPACE</p>
+          <DialogTitle className="mt-2 text-xl font-semibold tracking-tight">
+            {mode === "register" ? "Create your workspace" : "Welcome back"}
+          </DialogTitle>
+          <DialogDescription className="mt-2 text-sm">
+            Save flows and keep your agent projects together.
+          </DialogDescription>
+        </DialogHeader>
 
-        <div className="auth-switch" role="tablist" aria-label="Account action">
-          <button type="button" role="tab" aria-selected={mode === "register"} onClick={() => { setMode("register"); setError(""); }}>Create account</button>
-          <button type="button" role="tab" aria-selected={mode === "login"} onClick={() => { setMode("login"); setError(""); }}>Sign in</button>
-        </div>
+        <Tabs className="mt-6" onValueChange={changeMode} value={mode}>
+          <TabsList aria-label="Account action" className="grid h-10 w-full grid-cols-2 rounded-lg bg-muted p-1">
+            <TabsTrigger className="text-xs" value="register">Create account</TabsTrigger>
+            <TabsTrigger className="text-xs" value="login">Sign in</TabsTrigger>
+          </TabsList>
+          <TabsContent className="mt-5" value={mode}>
+            <form className="grid gap-4" onSubmit={submit}>
+              {mode === "register" && (
+                <div className="grid gap-2">
+                  <Label htmlFor="auth-name">Name</Label>
+                  <Input
+                    autoComplete="name"
+                    id="auth-name"
+                    maxLength={80}
+                    onChange={(event) => setName(event.target.value)}
+                    placeholder="Your name"
+                    required
+                    value={name}
+                  />
+                </div>
+              )}
+              <div className="grid gap-2">
+                <Label htmlFor="auth-email">Email address</Label>
+                <Input
+                  autoComplete="email"
+                  id="auth-email"
+                  maxLength={254}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="you@company.com"
+                  required
+                  type="email"
+                  value={email}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="auth-password">Password</Label>
+                <Input
+                  autoComplete={mode === "register" ? "new-password" : "current-password"}
+                  id="auth-password"
+                  maxLength={128}
+                  minLength={10}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="At least 10 characters"
+                  required
+                  type="password"
+                  value={password}
+                />
+              </div>
+              {error && (
+                <div className="rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
+                  {error}
+                </div>
+              )}
+              <Button className="mt-1 h-10 w-full" disabled={busy} type="submit">
+                {busy ? "Please wait…" : mode === "register" ? "Create account" : "Sign in"}
+                {!busy && <ArrowRight aria-hidden="true" />}
+              </Button>
+            </form>
+          </TabsContent>
+        </Tabs>
 
-        <form className="auth-form" onSubmit={submit}>
-          {mode === "register" && (
-            <label className="field-label">
-              Name
-              <input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Your name" required maxLength={80} />
-            </label>
-          )}
-          <label className="field-label">
-            Email address
-            <input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@company.com" required maxLength={254} />
-          </label>
-          <label className="field-label">
-            Password
-            <input type="password" autoComplete={mode === "register" ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 10 characters" required minLength={10} maxLength={128} />
-          </label>
-          {error && <div className="form-error" role="alert">{error}</div>}
-          <button className="button button--primary auth-submit" type="submit" disabled={busy}>
-            {busy ? "Please wait…" : mode === "register" ? "Create account" : "Sign in"}
-            {!busy && <span aria-hidden="true">→</span>}
-          </button>
-        </form>
-        <p className="auth-dialog__footnote">Your password is stored as a one-way hash.</p>
-      </section>
-    </div>
+        <p className="mt-5 text-center text-xs text-muted-foreground">
+          Your password is stored as a one-way hash.
+        </p>
+      </DialogContent>
+    </Dialog>
   );
 }

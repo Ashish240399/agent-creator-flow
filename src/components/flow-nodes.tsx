@@ -1,31 +1,66 @@
 "use client";
 
-import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
+import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } from "@xyflow/react";
+import { useEffect } from "react";
+import {
+  conditionHandle,
+  conditionRules,
+  ELSE_HANDLE,
+  OPERATION_LABELS,
+  UNARY_OPERATIONS,
+  usesLegacyConditionHandles,
+  type NodeKind,
+} from "@/lib/agentflow/nodes";
+import { cn } from "@/lib/utils";
 
-export type NodeKind =
-  | "start"
-  | "agent"
-  | "llm"
-  | "condition"
-  | "directReply"
-  | "customFunction";
+export type { NodeKind };
+
+export type NodeRunStatus = "INPROGRESS" | "FINISHED" | "ERROR" | "STOPPED" | "TERMINATED" | "TIMEOUT";
 
 export type FlowNodeData = {
   nodeType: NodeKind;
   label: string;
   config: Record<string, unknown>;
-  status?: "INPROGRESS" | "FINISHED" | "ERROR";
+  status?: NodeRunStatus;
+  hasIssue?: boolean;
 };
 
 export type CanvasNode = Node<FlowNodeData, "agentFlowNode">;
 
-const nodeMetadata: Record<NodeKind, { tag: string; eyebrow: string; helper: string }> = {
-  start: { tag: "IN", eyebrow: "ENTRY POINT", helper: "Receives a message" },
-  agent: { tag: "AI", eyebrow: "AGENT", helper: "Reasons and responds" },
-  llm: { tag: "LM", eyebrow: "LANGUAGE MODEL", helper: "Generates a response" },
-  condition: { tag: "IF", eyebrow: "BRANCH", helper: "Routes by a condition" },
-  directReply: { tag: "↗", eyebrow: "RESPONSE", helper: "Returns a fixed message" },
-  customFunction: { tag: "ƒ", eyebrow: "CODE", helper: "Sandbox required" },
+export const nodeMetadata: Record<NodeKind, { tag: string; eyebrow: string; helper: string; title: string }> = {
+  start: { tag: "IN", eyebrow: "ENTRY POINT", helper: "Receives a message", title: "Start" },
+  agent: { tag: "AI", eyebrow: "AGENT", helper: "Reasons and responds", title: "Agent" },
+  llm: { tag: "LM", eyebrow: "LANGUAGE MODEL", helper: "Generates a response", title: "LLM" },
+  condition: { tag: "IF", eyebrow: "BRANCH", helper: "Routes by a condition", title: "Condition" },
+  directReply: { tag: "↗", eyebrow: "RESPONSE", helper: "Returns a fixed message", title: "Direct Reply" },
+  customFunction: { tag: "ƒ", eyebrow: "CODE", helper: "Sandbox required", title: "Custom Function" },
+};
+
+const nodeAccentClasses: Record<NodeKind, string> = {
+  start: "flow-node--start",
+  agent: "flow-node--agent",
+  llm: "flow-node--llm",
+  condition: "flow-node--condition",
+  directReply: "flow-node--directReply",
+  customFunction: "flow-node--customFunction",
+};
+
+export const nodeIconClasses: Record<NodeKind, string> = {
+  start: "bg-emerald-500/10 text-emerald-700 ring-1 ring-emerald-500/20 dark:text-emerald-300",
+  agent: "bg-violet-500/10 text-violet-700 ring-1 ring-violet-500/20 dark:text-violet-300",
+  llm: "bg-blue-500/10 text-blue-700 ring-1 ring-blue-500/20 dark:text-blue-300",
+  condition: "bg-amber-500/10 text-amber-800 ring-1 ring-amber-500/20 dark:text-amber-300",
+  directReply: "bg-rose-500/10 text-rose-700 ring-1 ring-rose-500/20 dark:text-rose-300",
+  customFunction: "bg-slate-500/10 text-slate-700 ring-1 ring-slate-500/20 dark:text-slate-300",
+};
+
+export const statusDotClasses: Record<NodeRunStatus, string> = {
+  INPROGRESS: "animate-pulse bg-primary",
+  FINISHED: "bg-emerald-500",
+  ERROR: "bg-destructive",
+  STOPPED: "bg-muted-foreground",
+  TERMINATED: "bg-muted-foreground",
+  TIMEOUT: "bg-amber-500",
 };
 
 function summaryFor(data: FlowNodeData): string {
@@ -34,41 +69,97 @@ function summaryFor(data: FlowNodeData): string {
     return typeof config.model === "string" ? config.model : "gpt-6-luna";
   }
   if (nodeType === "directReply") {
-    const message = typeof config.message === "string" ? config.message : "Add a reply message";
+    const message = typeof config.message === "string" && config.message ? config.message : "Add a reply message";
     return message.length > 38 ? `${message.slice(0, 38)}…` : message;
   }
-  if (nodeType === "condition") {
-    const operator = typeof config.operator === "string" ? config.operator : "contains";
-    return `Text ${operator} “${String(config.value ?? "…")}”`;
+  if (nodeType === "start") {
+    const keys = Array.isArray(config.flowState) ? config.flowState.length : 0;
+    return keys ? `Chat input · ${keys} state key${keys === 1 ? "" : "s"}` : "Chat input";
   }
   return nodeMetadata[nodeType].helper;
 }
 
-export function FlowNode({ data, selected }: NodeProps<CanvasNode>) {
+type Branch = { id: string; label: string; detail?: string; tone: "match" | "else" };
+
+function branchesFor(config: Record<string, unknown>): Branch[] {
+  if (usesLegacyConditionHandles(config)) {
+    return [
+      { id: "true", label: "true", tone: "match" },
+      { id: "false", label: "false", tone: "else" },
+    ];
+  }
+  const rules = conditionRules(config);
+  return [
+    ...rules.map((rule, index) => ({
+      id: conditionHandle(index),
+      label: String(index + 1),
+      detail: `${OPERATION_LABELS[rule.operation]}${UNARY_OPERATIONS.has(rule.operation) ? "" : ` “${rule.value2 || "…"}”`}`,
+      tone: "match" as const,
+    })),
+    { id: ELSE_HANDLE, label: "else", tone: "else" as const },
+  ];
+}
+
+export function FlowNode({ id, data, selected }: NodeProps<CanvasNode>) {
   const meta = nodeMetadata[data.nodeType];
-  const status = data.status;
+  const updateNodeInternals = useUpdateNodeInternals();
+  const branches = data.nodeType === "condition" ? branchesFor(data.config) : [];
+  const branchKey = branches.map((branch) => branch.id).join("|");
+
+  // Handles are measured once; re-measure when conditions are added or removed.
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [id, branchKey, updateNodeInternals]);
 
   return (
-    <article className={`flow-node flow-node--${data.nodeType}${selected ? " is-selected" : ""}`}>
-      {data.nodeType !== "start" && <Handle type="target" position={Position.Left} id="input" />}
-      <div className="flow-node__topline">
-        <span className="flow-node__icon">{meta.tag}</span>
-        <span className="flow-node__eyebrow">{meta.eyebrow}</span>
-        {status && <span className={`flow-node__status flow-node__status--${status.toLowerCase()}`} />}
-      </div>
-      <div className="flow-node__title">{data.label}</div>
-      <div className="flow-node__summary">{summaryFor(data)}</div>
-      {status === "INPROGRESS" && <div className="flow-node__progress" />}
-      {data.nodeType === "condition" ? (
-        <>
-          <span className="flow-node__branch-label flow-node__branch-label--true">true</span>
-          <span className="flow-node__branch-label flow-node__branch-label--false">false</span>
-          <Handle type="source" position={Position.Right} id="true" className="flow-node__branch-handle flow-node__branch-handle--true" />
-          <Handle type="source" position={Position.Right} id="false" className="flow-node__branch-handle flow-node__branch-handle--false" />
-        </>
-      ) : (
-        <Handle type="source" position={Position.Right} id="output" />
+    <article
+      className={cn(
+        "flow-node px-3.5 pt-3.25 pb-3.5",
+        nodeAccentClasses[data.nodeType],
+        selected && "is-selected",
+        data.hasIssue && "ring-2 ring-destructive/50",
       )}
+    >
+      {data.nodeType !== "start" && <Handle type="target" position={Position.Left} id="input" />}
+      <div className="flex items-center gap-2">
+        <span className={cn("grid size-6 place-items-center rounded-md text-[9px] font-extrabold", nodeIconClasses[data.nodeType])}>
+          {meta.tag}
+        </span>
+        <span className="text-[9px] font-semibold tracking-[0.08em] text-muted-foreground">{meta.eyebrow}</span>
+        {data.status && <span className={cn("ml-auto size-2 rounded-full", statusDotClasses[data.status])} title={data.status} />}
+      </div>
+      <div className="mt-3 text-sm leading-snug font-semibold text-card-foreground">{data.label}</div>
+
+      {data.nodeType === "condition" ? (
+        <div className="mt-2 grid gap-1">
+          {branches.map((branch) => (
+            <div className="relative flex h-5 items-center justify-end gap-1.5 text-[10px]" key={branch.id}>
+              {branch.detail && <span className="min-w-0 truncate text-muted-foreground">{branch.detail}</span>}
+              <span
+                className={cn(
+                  "shrink-0 rounded px-1 font-semibold",
+                  branch.tone === "match" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-muted text-muted-foreground",
+                )}
+              >
+                {branch.label}
+              </span>
+              <Handle
+                className={cn("flow-node__branch-handle", branch.tone === "else" && "flow-node__branch-handle--else")}
+                id={branch.id}
+                position={Position.Right}
+                style={{ top: "50%", right: -19 }}
+                type="source"
+              />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <>
+          <div className="mt-1 truncate text-xs text-muted-foreground">{summaryFor(data)}</div>
+          <Handle type="source" position={Position.Right} id="output" />
+        </>
+      )}
+      {data.status === "INPROGRESS" && <div className="flow-node__progress" />}
     </article>
   );
 }

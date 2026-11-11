@@ -12,17 +12,79 @@ import {
   type Edge,
   type EdgeChange,
   type NodeChange,
+  type ReactFlowInstance,
 } from "@xyflow/react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  CircleStop,
+  Database,
+  GitBranch,
+  KeyRound,
+  LayoutGrid,
+  LoaderCircle,
+  MessageSquareText,
+  MoreHorizontal,
+  PanelLeftClose,
+  Play,
+  Plus,
+  Save,
+  Send,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Wrench,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { AuthDialog } from "@/components/auth-dialog";
-import { FlowNode, type CanvasNode, type FlowNodeData, type NodeKind } from "@/components/flow-nodes";
+import { FlowNode, nodeMetadata, statusDotClasses, type CanvasNode, type FlowNodeData, type NodeKind, type NodeRunStatus } from "@/components/flow-nodes";
+import { NodeSettings, type EdgeHandleRemap } from "@/components/node-settings";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { collectFlowIssues, keyValueList, nodeConfig, type FlowIssue } from "@/lib/agentflow/nodes";
 import type { FlowDefinition } from "@/lib/agentflow/types";
 
 type FlowSummary = { id: string; name: string; updatedAt?: string };
-type ChatMessage = { id: string; role: "user" | "assistant"; text: string };
+type RunStep = { nodeId: string; label: string; nodeType: string; status: NodeRunStatus; elapsedMs?: number; output?: string; branch?: string; error?: string };
+type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  steps?: RunStep[];
+  executionId?: string;
+  outcome?: "error" | "stopped";
+};
 type AuthenticatedUser = { email: string };
 
 const nodeTypes = { agentFlowNode: FlowNode };
+
+const paletteBadgeClasses: Record<NodeKind, string> = {
+  start: "bg-emerald-500/10 text-emerald-700 ring-1 ring-emerald-500/20 dark:text-emerald-300",
+  agent: "bg-violet-500/10 text-violet-700 ring-1 ring-violet-500/20 dark:text-violet-300",
+  llm: "bg-blue-500/10 text-blue-700 ring-1 ring-blue-500/20 dark:text-blue-300",
+  condition: "bg-amber-500/10 text-amber-800 ring-1 ring-amber-500/20 dark:text-amber-300",
+  directReply: "bg-rose-500/10 text-rose-700 ring-1 ring-rose-500/20 dark:text-rose-300",
+  customFunction: "bg-slate-500/10 text-slate-700 ring-1 ring-slate-500/20 dark:text-slate-300",
+};
 
 function makeNode(id: string, nodeType: NodeKind, x: number, y: number): CanvasNode {
   const labels: Record<NodeKind, string> = {
@@ -34,16 +96,22 @@ function makeNode(id: string, nodeType: NodeKind, x: number, y: number): CanvasN
     customFunction: "Custom Function",
   };
   const config: Record<string, unknown> = {};
+  if (nodeType === "start") {
+    config.ephemeralMemory = false;
+    config.flowState = [];
+  }
   if (nodeType === "agent" || nodeType === "llm") {
     config.model = "gpt-6-luna";
     config.systemPrompt = "You are a helpful assistant. Be clear, accurate, and concise.";
+    config.inputMessage = "{{ input }}";
     config.reasoningEffort = "low";
     config.maxTokens = 1200;
+    config.memory = true;
+    config.memoryWindow = 20;
   }
   if (nodeType === "directReply") config.message = "Thanks for reaching out. How can I help?";
   if (nodeType === "condition") {
-    config.operator = "contains";
-    config.value = "urgent";
+    config.conditions = [{ type: "string", value1: "{{ input }}", operation: "contains", value2: "urgent" }];
   }
   return {
     id,
@@ -96,8 +164,9 @@ async function readEventStream(
   response: Response,
   callbacks: {
     onToken: (token: string) => void;
-    onNode: (event: { nodeId: string; status: "INPROGRESS" | "FINISHED" | "ERROR" }) => void;
-    onError: (message: string) => void;
+    onNode: (event: RunStep) => void;
+    onMetadata: (data: { executionId?: string }) => void;
+    onError: (message: string, stopped: boolean) => void;
   },
 ) {
   if (!response.body) throw new Error("The prediction stream is empty.");
@@ -117,9 +186,10 @@ async function readEventStream(
       const data = JSON.parse(dataLines.join("\n"));
       if (event === "token" && typeof data.token === "string") callbacks.onToken(data.token);
       if (event === "agentFlowEvent" && typeof data.nodeId === "string") callbacks.onNode(data);
-      if (event === "error" && typeof data.message === "string") callbacks.onError(data.message);
+      if ((event === "start" || event === "metadata") && typeof data.executionId === "string") callbacks.onMetadata(data);
+      if ((event === "error" || event === "abort") && typeof data.message === "string") callbacks.onError(data.message, event === "abort");
     } catch {
-      callbacks.onError("The prediction server returned an unreadable event.");
+      callbacks.onError("The prediction server returned an unreadable event.", false);
     }
   };
 
@@ -159,9 +229,52 @@ export function AgentBuilder() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
+  const [chatId, setChatId] = useState(() => crypto.randomUUID());
+  const [checklistOpen, setChecklistOpen] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const flowInstanceRef = useRef<ReactFlowInstance<CanvasNode, Edge> | null>(null);
 
   const activeNode = useMemo(() => nodes.find((node) => node.id === selectedNodeId) ?? null, [nodes, selectedNodeId]);
+
+  const issues = useMemo<FlowIssue[]>(() => collectFlowIssues(flowDataFor(nodes, edges, viewport)), [nodes, edges, viewport]);
+  const blockingIssues = issues.filter((issue) => issue.severity === "error");
+  const issueNodeIds = useMemo(() => new Set(issues.filter((issue) => issue.severity === "error").map((issue) => issue.nodeId)), [issues]);
+  const displayNodes = useMemo(
+    () => (checklistOpen ? nodes.map((node) => (issueNodeIds.has(node.id) ? { ...node, data: { ...node.data, hasIssue: true } } : node)) : nodes),
+    [checklistOpen, nodes, issueNodeIds],
+  );
+
+  const stateKeys = useMemo(() => {
+    const start = nodes.find((node) => node.data.nodeType === "start");
+    return start ? keyValueList(nodeConfig(start).flowState).map((item) => item.key) : [];
+  }, [nodes]);
+
+  // Nodes that can run before the selected one, for {{ nodeId.output }} references.
+  const upstreamNodes = useMemo(() => {
+    if (!activeNode) return [];
+    const seen = new Set<string>();
+    const queue = [activeNode.id];
+    while (queue.length) {
+      const id = queue.shift()!;
+      for (const edge of edges) {
+        if (edge.target === id && !seen.has(edge.source)) {
+          seen.add(edge.source);
+          queue.push(edge.source);
+        }
+      }
+    }
+    return nodes
+      .filter((node) => seen.has(node.id) && node.data.nodeType !== "start" && node.data.nodeType !== "condition")
+      .map((node) => ({ id: node.id, label: node.data.label }));
+  }, [activeNode, edges, nodes]);
+
+  const resetChat = useCallback(() => {
+    abortRef.current?.abort();
+    setMessages([]);
+    setChatId(crypto.randomUUID());
+    setNodes((current) => current.map((node) => (node.data.status ? { ...node, data: { ...node.data, status: undefined } } : node)));
+  }, []);
 
   const loadFlow = useCallback(async (id: string) => {
     const response = await fetch(`/api/flows/${encodeURIComponent(id)}`, { cache: "no-store" });
@@ -175,6 +288,7 @@ export function AgentBuilder() {
     if (flow.flowData.viewport) setViewport(flow.flowData.viewport);
     setSelectedNodeId(flow.flowData.nodes.find((node: CanvasNode) => node.data.nodeType === "agent")?.id ?? null);
     setMessages([]);
+    setChatId(crypto.randomUUID());
     setSaveState("saved");
   }, []);
 
@@ -215,6 +329,10 @@ export function AgentBuilder() {
   }, [markEdited]);
 
   const handleConnect = useCallback((connection: Connection) => {
+    const handle = connection.sourceHandle ?? "";
+    const branchLabel = /^condition-(\d+)$/.test(handle)
+      ? `Condition ${Number(handle.split("-")[1]) + 1}`
+      : handle === "else" || handle === "true" || handle === "false" ? handle : undefined;
     setEdges((current) =>
       addEdge(
         {
@@ -222,13 +340,39 @@ export function AgentBuilder() {
           id: `edge-${crypto.randomUUID()}`,
           type: "smoothstep",
           animated: true,
+          label: branchLabel,
           style: { stroke: "#7665e8", strokeWidth: 2 },
         },
-        current,
+        // A branch handle leads to one next step; replace any earlier connection from it.
+        branchLabel ? current.filter((edge) => !(edge.source === connection.source && edge.sourceHandle === connection.sourceHandle)) : current,
       ),
     );
     markEdited();
   }, [markEdited]);
+
+  const remapSourceHandles = (remap: EdgeHandleRemap) => {
+    if (!activeNode) return;
+    setEdges((current) =>
+      current.flatMap((edge) => {
+        if (edge.source !== activeNode.id || !edge.sourceHandle) return [edge];
+        const next = remap(edge.sourceHandle);
+        if (next === null) return [];
+        if (next === edge.sourceHandle) return [edge];
+        const label = /^condition-(\d+)$/.test(next) ? `Condition ${Number(next.split("-")[1]) + 1}` : next;
+        return [{ ...edge, sourceHandle: next, label }];
+      }),
+    );
+    markEdited();
+  };
+
+  const focusNode = (nodeId?: string) => {
+    if (!nodeId) return;
+    const node = nodes.find((item) => item.id === nodeId);
+    if (!node) return;
+    setSelectedNodeId(nodeId);
+    setRightTab("settings");
+    void flowInstanceRef.current?.setCenter(node.position.x + 110, node.position.y + 50, { zoom: 1.1, duration: 400 });
+  };
 
   const updateNodeLabel = (value: string) => {
     if (!activeNode) return;
@@ -261,7 +405,7 @@ export function AgentBuilder() {
     setNodes(starterNodes());
     setEdges(starterEdges());
     setSelectedNodeId("agent-1");
-    setMessages([]);
+    resetChat();
     setSaveState("preview");
     setWorkspaceError("");
   };
@@ -309,6 +453,10 @@ export function AgentBuilder() {
       setAuthOpen(true);
       return;
     }
+    if (blockingIssues.length) {
+      setChecklistOpen(true);
+      return;
+    }
 
     setChatBusy(true);
     const savedFlowId = await saveFlow();
@@ -317,46 +465,59 @@ export function AgentBuilder() {
       return;
     }
 
-    const priorHistory = messages.map(({ role, text }) => ({ role, content: text }));
     const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", text: question };
     const assistantId = crypto.randomUUID();
-    setMessages((current) => [...current, userMessage, { id: assistantId, role: "assistant", text: "" }]);
+    setMessages((current) => [...current, userMessage, { id: assistantId, role: "assistant", text: "", steps: [] }]);
     setDraft("");
     setWorkspaceError("");
+    setNodes((current) => current.map((node) => (node.data.status ? { ...node, data: { ...node.data, status: undefined } } : node)));
+
+    const patchAssistant = (patch: (message: ChatMessage) => ChatMessage) =>
+      setMessages((current) => current.map((message) => (message.id === assistantId ? patch(message) : message)));
+
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
+      // The server keeps conversation memory per chatId, so no history is sent.
       const response = await fetch(`/api/v1/prediction/${encodeURIComponent(savedFlowId)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question,
-          streaming: true,
-          chatId: crypto.randomUUID(),
-          history: priorHistory,
-        }),
+        body: JSON.stringify({ question, streaming: true, chatId }),
+        signal: controller.signal,
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
-        throw new Error(result.error || "The agent could not answer.");
+        throw new Error(result.message || result.error || "The agent could not answer.");
       }
       await readEventStream(response, {
-        onToken: (token) => setMessages((current) => current.map((message) =>
-          message.id === assistantId ? { ...message, text: message.text + token } : message,
-        )),
-        onNode: (runEvent) => setNodes((current) => current.map((node) =>
-          node.id === runEvent.nodeId ? { ...node, data: { ...node.data, status: runEvent.status } } : node,
-        )),
-        onError: (message) => setMessages((current) => current.map((item) =>
-          item.id === assistantId ? { ...item, text: item.text || message } : item,
-        )),
+        onToken: (token) => patchAssistant((message) => ({ ...message, text: message.text + token })),
+        onNode: (step) => {
+          setNodes((current) => current.map((node) => (node.id === step.nodeId ? { ...node, data: { ...node.data, status: step.status } } : node)));
+          patchAssistant((message) => {
+            const steps = message.steps ?? [];
+            const existing = steps.findIndex((item) => item.nodeId === step.nodeId);
+            const next = existing >= 0 ? steps.map((item, i) => (i === existing ? step : item)) : [...steps, step];
+            return { ...message, steps: next };
+          });
+        },
+        onMetadata: ({ executionId }) => patchAssistant((message) => ({ ...message, executionId })),
+        onError: (text, stopped) => patchAssistant((message) => ({ ...message, text: message.text || text, outcome: stopped ? "stopped" : "error" })),
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "The agent could not answer.";
-      setMessages((current) => current.map((item) => item.id === assistantId ? { ...item, text: item.text || message } : item));
+      const stopped = controller.signal.aborted;
+      const text = stopped ? "Stopped." : error instanceof Error ? error.message : "The agent could not answer.";
+      patchAssistant((message) => ({ ...message, text: message.text || text, outcome: stopped ? "stopped" : "error" }));
+      if (stopped) {
+        setNodes((current) => current.map((node) => (node.data.status === "INPROGRESS" ? { ...node, data: { ...node.data, status: "STOPPED" } } : node)));
+      }
     } finally {
+      abortRef.current = null;
       setChatBusy(false);
     }
   };
+
+  const stopChat = () => abortRef.current?.abort();
 
   const handleChatKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey) {
@@ -372,131 +533,258 @@ export function AgentBuilder() {
     createNewFlow();
   };
 
-  const validateCanvas = () => {
-    const starts = nodes.filter((node) => node.data.nodeType === "start");
-    if (starts.length !== 1) {
-      setWorkspaceError("An Agentflow needs exactly one Start node.");
-      return;
-    }
-    const ids = new Set(nodes.map((node) => node.id));
-    if (edges.some((edge) => !ids.has(edge.source) || !ids.has(edge.target))) {
-      setWorkspaceError("A connection points to a node that is no longer on the canvas.");
-      return;
-    }
-    setWorkspaceError("Flow structure looks good. Connect an Agent node to generate a response.");
-  };
-
   const saveLabel = saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved" : "Save flow";
-  const config = activeNode?.data.config ?? {};
 
   return (
-    <main className="studio-shell">
-      <header className="topbar">
-        <div className="brand-lockup">
-          <div className="brand-mark"><span /></div>
-          <div className="brand-name">agent<span>studio</span></div>
-          <div className="topbar-divider" />
-          <div className="workspace-switcher">
-            <span className="workspace-switcher__avatar">{user?.email?.slice(0, 1).toUpperCase() ?? "W"}</span>
+    <main className="relative flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground">
+      <header className="z-30 flex h-[66px] shrink-0 items-center justify-between gap-5 border-b bg-card px-5 max-[1260px]:gap-2.5 max-[1260px]:px-3 max-[720px]:h-14 max-[720px]:gap-1.5 max-[720px]:px-2">
+        <div className="flex min-w-[296px] items-center gap-3 max-[1260px]:min-w-[230px] max-[1000px]:min-w-[180px] max-[720px]:min-w-0 max-[720px]:gap-2">
+          <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+            <Sparkles aria-hidden="true" className="size-4" />
+          </div>
+          <div className="whitespace-nowrap text-[17px] font-extrabold tracking-tight text-foreground max-[720px]:text-[15px]">
+            agent<span className="text-primary">studio</span>
+          </div>
+          <div className="mx-1 h-7 w-px shrink-0 bg-border max-[1000px]:hidden" />
+        <div className="flex items-center gap-2 whitespace-nowrap text-xs font-medium text-muted-foreground max-[1000px]:hidden">
+            <span className="grid size-6 place-items-center rounded-lg bg-primary/10 text-[10px] font-bold text-primary">
+              {user?.email?.slice(0, 1).toUpperCase() ?? "W"}
+            </span>
             <span>{user ? "My workspace" : "Preview workspace"}</span>
-            <span className="chevron">⌄</span>
+            <ChevronDown aria-hidden="true" className="size-3.5" />
           </div>
         </div>
-        <div className="topbar-center">
-          <span className="breadcrumb-muted">Agentflows</span><span className="breadcrumb-slash">/</span>
-          <input className="flow-title-input" value={flowName} onChange={(event) => { setFlowName(event.target.value); markEdited(); }} aria-label="Flow name" />
-          <span className={`save-state save-state--${saveState}`}><i />{saveState === "saved" ? "All changes saved" : saveState === "saving" ? "Saving changes" : saveState === "editing" ? "Unsaved changes" : "Preview mode"}</span>
+
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-2.5 max-[720px]:justify-start max-[720px]:gap-1">
+          <span className="whitespace-nowrap text-xs text-muted-foreground max-[720px]:hidden">Agentflows</span>
+          <span className="text-muted-foreground/50 max-[720px]:hidden">/</span>
+          <Input
+            aria-label="Flow name"
+            className="h-8 min-w-[90px] max-w-[230px] border-transparent bg-transparent px-1 font-semibold shadow-none hover:border-input focus-visible:border-ring"
+            onChange={(event) => { setFlowName(event.target.value); markEdited(); }}
+            value={flowName}
+          />
+          <Badge variant="outline" className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap text-[10px] font-medium text-muted-foreground sm:inline-flex">
+            <span className={cn("size-1.5 rounded-full", saveState === "saving" ? "animate-pulse bg-primary" : saveState === "editing" || saveState === "preview" ? "bg-amber-500" : "bg-emerald-500")} />
+            {saveState === "saved" ? "All changes saved" : saveState === "saving" ? "Saving changes" : saveState === "editing" ? "Unsaved changes" : "Preview mode"}
+          </Badge>
         </div>
-        <div className="topbar-actions">
+
+        <div className="flex shrink-0 items-center gap-2 max-[720px]:gap-1">
           {user ? (
-            <button className="user-chip" onClick={signOut} title="Sign out"><span className="user-chip__dot" />{user.email}<span className="chevron">⌄</span></button>
+            <Button className="max-w-[190px] gap-2 px-2 text-xs text-muted-foreground" onClick={signOut} title="Sign out" type="button" variant="ghost">
+              <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
+              <span className="truncate">{user.email}</span>
+              <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
+            </Button>
           ) : (
-            <button className="button button--subtle" onClick={() => setAuthOpen(true)}>Sign in</button>
+            <Button onClick={() => setAuthOpen(true)} type="button" variant="ghost">Sign in</Button>
           )}
-          <button className="button button--secondary" onClick={() => void saveFlow()} disabled={saveState === "saving"}>
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h10l2.5 2.6v10.4H4zM7 3.5v5h6v-5M7 16.5v-5h7v5" /></svg>
-            {saveLabel}
-          </button>
-          <button className="button button--primary" onClick={() => setRightTab("chat")}>
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 7 6-7 6z" /></svg>
-            Test flow
-          </button>
-          <button className="icon-button topbar-more" aria-label="More actions"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="1" /><circle cx="10" cy="10" r="1" /><circle cx="16" cy="10" r="1" /></svg></button>
+          <Button onClick={() => void saveFlow()} disabled={saveState === "saving"} type="button" variant="outline">
+            <Save aria-hidden="true" />
+            <span className="hidden sm:inline">{saveLabel}</span>
+            <span className="sm:hidden">Save</span>
+          </Button>
+          <Button onClick={() => setRightTab("chat")} type="button">
+            <Play aria-hidden="true" />
+            <span className="hidden sm:inline">Test flow</span>
+          </Button>
+          <Button aria-label="More actions" className="max-[720px]:hidden" size="icon" title="More actions" type="button" variant="ghost">
+            <MoreHorizontal aria-hidden="true" />
+          </Button>
+          <ThemeToggle />
         </div>
       </header>
 
       {!user && (
-        <div className="preview-banner">
-          <span className="preview-banner__icon">✦</span>
-          <span><strong>Preview workspace</strong> — edit the canvas now. Sign in and configure MongoDB and OpenAI to save and run it.</span>
-          <button onClick={() => setAuthOpen(true)}>Set up workspace <span aria-hidden="true">→</span></button>
+        <div className="flex min-h-[38px] shrink-0 items-center gap-2.5 border-b border-primary/10 bg-primary/5 px-5 text-xs text-muted-foreground max-[720px]:min-h-11 max-[720px]:px-2.5 max-[720px]:py-1.5">
+          <Sparkles aria-hidden="true" className="size-4 shrink-0 text-primary" />
+          <span><strong className="font-semibold text-primary">Preview workspace</strong> — edit the canvas now. Sign in and configure MongoDB and OpenAI to save and run it.</span>
+          <Button className="ml-auto shrink-0 px-1 text-xs" onClick={() => setAuthOpen(true)} type="button" variant="link">
+            Set up workspace <ArrowRight aria-hidden="true" />
+          </Button>
         </div>
       )}
 
-      {workspaceError && <div className="workspace-error" role="status"><span>!</span>{workspaceError}<button onClick={() => setWorkspaceError("")} aria-label="Dismiss message">×</button></div>}
+      {workspaceError && (
+        <div className="absolute top-[112px] left-1/2 z-40 flex min-h-9 -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 shadow-lg dark:text-amber-200" role="status">
+          <span className="grid size-4 place-items-center rounded-full bg-amber-500/20 font-bold">!</span>
+          {workspaceError}
+          <Button aria-label="Dismiss message" className="ml-1 size-6" onClick={() => setWorkspaceError("")} size="icon" type="button" variant="ghost">
+            <X aria-hidden="true" />
+          </Button>
+        </div>
+      )}
 
-      <div className="workspace-layout">
-        <nav className="icon-rail" aria-label="Main navigation">
-          <button className="rail-button is-active" aria-label="Flows" title="Flows"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg></button>
-          <button className="rail-button" aria-label="Credentials" title="Credentials"><svg viewBox="0 0 24 24"><circle cx="8.5" cy="14.5" r="4.5"/><path d="m12 11 7-7 2 2-2 2 2 2-3 3-2-2-2 2"/></svg></button>
-          <button className="rail-button" aria-label="Document stores" title="Document stores"><svg viewBox="0 0 24 24"><path d="M5 4.5h9l5 5v10H5zM14 4.5v5h5M8 14h8M8 17h6"/></svg></button>
-          <button className="rail-button" aria-label="Tools" title="Tools"><svg viewBox="0 0 24 24"><path d="M14 6a5 5 0 0 0-6.5 6.5L4 16l4 4 3.5-3.5A5 5 0 0 0 18 10l-3 3-4-4z"/></svg></button>
-          <div className="rail-spacer" />
-          <button className="rail-button" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19 13.5 1.3 1-1.4 2.4-1.6-.5a7.8 7.8 0 0 1-1.4.8l-.3 1.7h-2.8l-.3-1.7a7.8 7.8 0 0 1-1.4-.8l-1.6.5-1.4-2.4 1.3-1a7.4 7.4 0 0 1 0-1.6l-1.3-1 1.4-2.4 1.6.5a7.8 7.8 0 0 1 1.4-.8l.3-1.7h2.8l.3 1.7a7.8 7.8 0 0 1 1.4.8l1.6-.5 1.4 2.4-1.3 1a7.4 7.4 0 0 1 0 1.6Z"/></svg></button>
-          <div className="rail-profile">{user?.email?.slice(0, 1).toUpperCase() ?? "A"}</div>
+      <div className="grid min-h-0 flex-1 grid-cols-[64px_248px_minmax(340px,1fr)_354px] max-[1260px]:grid-cols-[56px_220px_minmax(300px,1fr)_320px] max-[1000px]:grid-cols-[52px_205px_minmax(260px,1fr)] max-[720px]:grid-cols-[45px_minmax(0,1fr)]">
+        <nav aria-label="Main navigation" className="flex min-h-0 flex-col items-center gap-2 border-r bg-card py-4 max-[720px]:gap-1.5 max-[720px]:py-2.5">
+          <Button aria-label="Flows" className="bg-primary/10 text-primary" size="icon" title="Flows" type="button" variant="ghost">
+            <LayoutGrid aria-hidden="true" />
+          </Button>
+          <Button aria-label="Credentials" size="icon" title="Credentials" type="button" variant="ghost">
+            <KeyRound aria-hidden="true" />
+          </Button>
+          <Button aria-label="Document stores" size="icon" title="Document stores" type="button" variant="ghost">
+            <Database aria-hidden="true" />
+          </Button>
+          <Button aria-label="Tools" size="icon" title="Tools" type="button" variant="ghost">
+            <Wrench aria-hidden="true" />
+          </Button>
+          <div className="flex-1" />
+          <Button aria-label="Settings" size="icon" title="Settings" type="button" variant="ghost">
+            <Settings aria-hidden="true" />
+          </Button>
+          <div className="grid size-8 place-items-center rounded-full border-2 border-primary/10 bg-primary/10 text-xs font-semibold text-primary">
+            {user?.email?.slice(0, 1).toUpperCase() ?? "A"}
+          </div>
         </nav>
 
-        <aside className="node-library">
-          <div className="library-heading">
-            <div><p className="eyebrow">BUILD</p><h1>Agentflow</h1></div>
-            <button className="icon-button" aria-label="Collapse node library"><svg viewBox="0 0 20 20"><path d="m12 4-6 6 6 6" /></svg></button>
-          </div>
-          <div className="flow-select-wrap">
-            <label className="eyebrow" htmlFor="flow-select">YOUR FLOWS</label>
-            <select id="flow-select" value={flowId ?? "__new"} onChange={(event) => {
-              if (event.target.value === "__new") createNewFlow();
-              else void loadFlow(event.target.value).catch((error) => setWorkspaceError(error.message));
-            }}>
-              <option value="__new">{flowId ? "＋ New agent flow" : flowName}</option>
-              {flows.map((flow) => <option key={flow.id} value={flow.id}>{flow.name}</option>)}
-            </select>
-            <button className="new-flow-button" onClick={createNewFlow}><span>＋</span> New flow</button>
+        <aside className="flex min-h-0 flex-col overflow-y-auto border-r bg-card p-4 max-[1260px]:px-3.5 max-[720px]:absolute max-[720px]:top-[99px] max-[720px]:bottom-[27px] max-[720px]:left-[45px] max-[720px]:z-20 max-[720px]:w-[min(220px,calc(100vw-45px))] max-[720px]:shadow-xl">
+          <div className="mb-5 flex items-start justify-between">
+            <div>
+              <p className="text-[10px] font-semibold tracking-[0.14em] text-muted-foreground">BUILD</p>
+              <h1 className="mt-1 text-lg font-semibold tracking-tight">Agentflow</h1>
+            </div>
+            <Button aria-label="Collapse node library" size="icon-sm" title="Collapse node library" type="button" variant="ghost">
+              <PanelLeftClose aria-hidden="true" />
+            </Button>
           </div>
 
-          <div className="library-section-title"><span>AGENTFLOW NODES</span><span className="library-section-count">6</span></div>
-          <div className="node-palette">
+          <div className="grid gap-2 border-b pb-5">
+            <Label className="text-[10px] font-semibold tracking-[0.12em] text-muted-foreground" htmlFor="flow-select">YOUR FLOWS</Label>
+            <Select
+              onValueChange={(value) => {
+                if (value === "__new") createNewFlow();
+                else if (typeof value === "string") void loadFlow(value).catch((error) => setWorkspaceError(error.message));
+              }}
+              value={flowId ?? "__new"}
+            >
+              <SelectTrigger className="h-9 w-full bg-background text-xs font-medium" id="flow-select">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start">
+                <SelectItem value="__new">{flowId ? "＋ New agent flow" : flowName}</SelectItem>
+                {flows.map((flow) => <SelectItem key={flow.id} value={flow.id}>{flow.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Button className="h-8 justify-start border border-dashed border-primary/25 bg-primary/[0.03] text-primary hover:bg-primary/10" onClick={createNewFlow} type="button" variant="outline">
+              <Plus aria-hidden="true" />
+              New flow
+            </Button>
+          </div>
+
+          <div className="mb-2 mt-5 flex items-center justify-between px-1 text-[10px] font-semibold tracking-[0.12em] text-muted-foreground">
+            <span>AGENTFLOW NODES</span>
+            <Badge variant="secondary">6</Badge>
+          </div>
+          <div className="grid gap-1">
             {paletteItems.map((item) => {
               const startExists = item.type === "start" && nodes.some((node) => node.data.nodeType === "start");
               return (
-                <button className="palette-node" key={item.type} onClick={() => addNode(item.type)} disabled={startExists}>
-                  <span className={`palette-node__badge palette-node__badge--${item.type}`}>{item.badge}</span>
-                  <span className="palette-node__copy"><strong>{item.label}</strong><small>{item.detail}</small></span>
-                  <span className="palette-node__add">＋</span>
-                </button>
+                <Button
+                  className="group h-auto w-full justify-start gap-2.5 rounded-xl px-2 py-2.5 text-left hover:bg-accent/60"
+                  disabled={startExists}
+                  key={item.type}
+                  onClick={() => addNode(item.type)}
+                  type="button"
+                  variant="ghost"
+                >
+                  <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg text-[10px] font-bold", paletteBadgeClasses[item.type])}>
+                    {item.badge}
+                  </span>
+                  <span className="grid min-w-0 gap-0.5 text-left">
+                    <span className="text-xs font-semibold text-foreground">{item.label}</span>
+                    <span className="truncate text-[10px] text-muted-foreground">{item.detail}</span>
+                  </span>
+                  <Plus aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                </Button>
               );
             })}
           </div>
-          <div className="library-callout">
-            <div className="callout-sparkle">✦</div>
-            <strong>Make your first agent</strong>
-            <p>Connect a Start node to an Agent, then test your prompt in the chat panel.</p>
-            <button onClick={() => setRightTab("chat")}>Open test chat <span>→</span></button>
+
+          <div className="mt-4 rounded-xl border border-primary/15 bg-gradient-to-br from-primary/[0.06] to-primary/[0.02] p-3">
+            <span className="mb-2.5 grid size-7 place-items-center rounded-lg bg-primary/10 text-primary">
+              <Sparkles aria-hidden="true" className="size-4" />
+            </span>
+            <strong className="text-xs font-semibold">Make your first agent</strong>
+            <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">Connect a Start node to an Agent, then test your prompt in the chat panel.</p>
+            <Button className="mt-2 h-auto px-0 text-xs" onClick={() => setRightTab("chat")} type="button" variant="link">
+              Open test chat <ArrowRight aria-hidden="true" />
+            </Button>
           </div>
-          <div className="library-footer"><span className="online-indicator" /> All systems operational <button aria-label="Help">?</button></div>
+          <div className="mt-auto flex items-center gap-2 pt-5 text-[10px] text-muted-foreground">
+            <span className="size-1.5 rounded-full bg-emerald-500" />
+            All systems operational
+            <Button aria-label="Help" className="ml-auto" size="icon-xs" title="Help" type="button" variant="outline">
+              <CircleHelp aria-hidden="true" />
+            </Button>
+          </div>
         </aside>
 
-        <section className="canvas-area" aria-label="Agentflow canvas">
-          <div className="canvas-toolbar">
-            <div className="canvas-mode"><span className="canvas-mode__icon">⌘</span><span>Agentflow V2</span><span className="chevron">⌄</span></div>
-            <span className="canvas-toolbar-divider" />
-            <button className="canvas-tool" onClick={validateCanvas}><span className="validate-icon">✓</span> Validate</button>
-            <div className="canvas-toolbar-spacer" />
-            <span className="canvas-zoom-label">{Math.round(viewport.zoom * 100)}%</span>
-            <span className="canvas-hint">Drag from a node handle to connect</span>
+        <section aria-label="Agentflow canvas" className="flex min-h-0 min-w-0 flex-col bg-canvas">
+          <div className="flex h-11 shrink-0 items-center gap-3 border-b bg-card px-3.5 max-[1260px]:gap-2 max-[720px]:h-[38px] max-[720px]:px-2">
+            <div className="flex items-center gap-2 whitespace-nowrap text-xs font-semibold text-foreground">
+              <span className="grid size-6 place-items-center rounded-md border border-primary/15 bg-primary/5 text-primary"><GitBranch aria-hidden="true" className="size-3.5" /></span>
+              <span>Agentflow V2</span>
+              <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
+            </div>
+            <div className="h-4 w-px bg-border" />
+            <Button
+              aria-expanded={checklistOpen}
+              className={cn("h-7 gap-1.5 px-2 text-xs text-muted-foreground", checklistOpen && "bg-muted text-foreground")}
+              onClick={() => setChecklistOpen((open) => !open)}
+              type="button"
+              variant="ghost"
+            >
+              {blockingIssues.length ? <AlertTriangle aria-hidden="true" className="text-destructive" /> : <Check aria-hidden="true" className="text-emerald-600 dark:text-emerald-400" />}
+              Validate
+              {issues.length > 0 && (
+                <Badge className="h-4 px-1.5 text-[10px]" variant={blockingIssues.length ? "destructive" : "secondary"}>{issues.length}</Badge>
+              )}
+            </Button>
+            <div className="flex-1" />
+            <span className="font-mono text-xs tabular-nums text-muted-foreground">{Math.round(viewport.zoom * 100)}%</span>
+            <span className="text-[10px] text-muted-foreground max-[1260px]:hidden">Drag from a node handle to connect</span>
           </div>
-          <div className="flow-canvas">
+          <div className="flow-canvas flex-1">
+            {checklistOpen && (
+              <div className="absolute top-3 left-3 z-10 w-[min(340px,calc(100%-24px))] rounded-xl border bg-card shadow-lg" role="region" aria-label="Validation checklist">
+                <div className="flex items-center justify-between border-b px-3 py-2">
+                  <div className="text-xs font-semibold">
+                    {issues.length === 0 ? "Ready to run" : `${issues.length} item${issues.length === 1 ? "" : "s"} to review`}
+                  </div>
+                  <Button aria-label="Close checklist" onClick={() => setChecklistOpen(false)} size="icon-xs" type="button" variant="ghost">
+                    <X aria-hidden="true" />
+                  </Button>
+                </div>
+                {issues.length === 0 ? (
+                  <div className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground">
+                    <Check aria-hidden="true" className="size-4 text-emerald-600 dark:text-emerald-400" />
+                    No problems found. Open the test chat to try the flow.
+                  </div>
+                ) : (
+                  <ul className="max-h-64 overflow-y-auto p-1.5">
+                    {issues.map((issue, index) => (
+                      <li key={`${issue.nodeId ?? "flow"}-${index}`}>
+                        <button
+                          className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
+                          disabled={!issue.nodeId}
+                          onClick={() => focusNode(issue.nodeId)}
+                          type="button"
+                        >
+                          <span className={cn("mt-1 size-1.5 shrink-0 rounded-full", issue.severity === "error" ? "bg-destructive" : "bg-amber-500")} />
+                          <span className="min-w-0 flex-1 leading-relaxed">{issue.message}</span>
+                          {issue.nodeId && <ChevronRight aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             <ReactFlow
-              nodes={nodes}
+              nodes={displayNodes}
+              onInit={(instance) => { flowInstanceRef.current = instance; }}
               edges={edges}
               nodeTypes={nodeTypes}
               onNodesChange={handleNodesChange}
@@ -512,109 +800,236 @@ export function AgentBuilder() {
               minZoom={0.25}
               maxZoom={1.6}
               proOptions={{ hideAttribution: true }}
-              className="flow-canvas__inner"
+              className="flow-canvas__inner size-full bg-canvas"
             >
-              <Background color="#dfe3ed" gap={19} size={1.2} />
+              <Background color="var(--flow-dot)" gap={19} size={1.2} />
               <Controls position="bottom-left" showInteractive={false} />
               <MiniMap position="bottom-right" pannable zoomable nodeColor={(node) => {
                 const kind = (node.data as FlowNodeData).nodeType;
-                return kind === "start" ? "#44b890" : kind === "condition" ? "#e6a844" : "#8c7cf1";
+                return kind === "start" ? "var(--flow-start)" : kind === "condition" ? "var(--flow-condition)" : "var(--flow-agent)";
               }} />
             </ReactFlow>
-            <div className="canvas-corner-note"><span>⌘</span> + scroll to zoom <i /> <span>Space</span> + drag to pan</div>
+            <div className="pointer-events-none absolute right-3 bottom-3 flex items-center gap-1.5 text-[9px] text-muted-foreground max-[720px]:hidden">
+              <kbd className="rounded border bg-card px-1 py-0.5 font-mono">⌘</kbd> + scroll to zoom
+              <span className="mx-1 size-0.5 rounded-full bg-border" />
+              <kbd className="rounded border bg-card px-1 py-0.5 font-mono">Space</kbd> + drag to pan
+            </div>
           </div>
         </section>
 
-        <aside className="right-panel">
-          <div className="right-panel__tabs" role="tablist" aria-label="Inspector">
-            <button role="tab" aria-selected={rightTab === "chat"} onClick={() => setRightTab("chat")}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4.5h13v9h-7l-4.5 3v-3h-1.5zM6.5 8h7M6.5 11h4" /></svg>Test chat<span className="tab-live-dot" /></button>
-            <button role="tab" aria-selected={rightTab === "settings"} onClick={() => setRightTab("settings")}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/><path d="m16.5 10 1-.8-1-1.8-1.2.4a6 6 0 0 0-1-.6l-.2-1.3h-2.1l-.2 1.3a6 6 0 0 0-1 .6l-1.2-.4-1 1.8 1 .8a5 5 0 0 0 0 1.1l-1 .8 1 1.8 1.2-.4a6 6 0 0 0 1 .6l.2 1.3h2.1l.2-1.3a6 6 0 0 0 1-.6l1.2.4 1-1.8-1-.8a5 5 0 0 0 0-1.1Z"/></svg>Settings</button>
-          </div>
+        <aside className="flex min-h-0 flex-col border-l bg-card max-[1000px]:absolute max-[1000px]:top-[104px] max-[1000px]:right-0 max-[1000px]:bottom-[27px] max-[1000px]:z-20 max-[1000px]:w-80 max-[1000px]:shadow-xl max-[720px]:top-[99px] max-[720px]:w-[min(320px,calc(100vw-45px))]">
+          <Tabs
+            className="flex min-h-0 flex-1 flex-col gap-0"
+            onValueChange={(value) => {
+              if (value === "chat" || value === "settings") setRightTab(value);
+            }}
+            value={rightTab}
+          >
+            <TabsList aria-label="Inspector" className="h-12 w-full justify-start gap-5 rounded-none border-b bg-card px-4 py-0" variant="line">
+              <TabsTrigger className="h-full flex-none gap-2 rounded-none px-1 text-xs after:bottom-[-1px]" value="chat">
+                <MessageSquareText aria-hidden="true" />
+                Test chat
+                <span className="size-1.5 rounded-full bg-emerald-500" />
+              </TabsTrigger>
+              <TabsTrigger className="h-full flex-none gap-2 rounded-none px-1 text-xs after:bottom-[-1px]" value="settings">
+                <Settings aria-hidden="true" />
+                Settings
+              </TabsTrigger>
+            </TabsList>
 
-          {rightTab === "chat" ? (
-            <div className="test-chat-panel">
-              <div className="panel-title-row">
-                <div><p className="eyebrow">PLAYGROUND</p><h2>Test your agent</h2></div>
-                <button className="icon-button" onClick={() => setMessages([])} aria-label="Clear chat"><svg viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2m-7 0 1 11h8l1-11M8.5 9v5M11.5 9v5" /></svg></button>
+            <TabsContent className="flex min-h-0 flex-1 flex-col overflow-hidden" value="chat">
+              <div className="flex items-start justify-between px-4 pb-3 pt-4">
+                <div>
+                  <p className="text-[10px] font-semibold tracking-[0.13em] text-muted-foreground">PLAYGROUND</p>
+                  <h2 className="mt-1 text-base font-semibold tracking-tight">Test your agent</h2>
+                </div>
+                <Button aria-label="Clear chat" className="text-muted-foreground" onClick={resetChat} size="icon-sm" title="Clear chat and start a new session" type="button" variant="ghost">
+                  <Trash2 aria-hidden="true" />
+                </Button>
               </div>
-              <div className="chat-meta"><span className="chat-meta__pill"><i /> Agentflow</span><span>Temporary session</span></div>
-              <div className="chat-messages">
+              <div className="flex items-center justify-between border-b px-4 pb-3 text-[10px] text-muted-foreground">
+                <Badge className="gap-1.5 border-primary/15 bg-primary/[0.04] text-primary" variant="outline">
+                  <span className="size-1.5 rounded-full bg-emerald-500" />
+                  Agentflow
+                </Badge>
+                <span className="font-mono" title={`Chat session ${chatId}. Clear the chat to start a new one.`}>session {chatId.slice(0, 8)}</span>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
                 {messages.length === 0 ? (
-                  <div className="chat-welcome">
-                    <div className="chat-welcome__icon"><span className="brand-mark"><span /></span></div>
-                    <h3>Try your agent</h3>
-                    <p>Send a message to see how your flow responds. Your conversation stays private.</p>
-                    <div className="suggestion-label">TRY ASKING</div>
-                    <button className="suggestion-chip" onClick={() => setDraft("How can I get started?")}>How can I get started? <span>↗</span></button>
-                    <button className="suggestion-chip" onClick={() => setDraft("I need help with an order")}>I need help with an order <span>↗</span></button>
-                  </div>
-                ) : messages.map((message) => (
-                  <div className={`chat-message chat-message--${message.role}`} key={message.id}>
-                    {message.role === "assistant" && <span className="chat-message__avatar"><span className="brand-mark"><span /></span></span>}
-                    <div className="chat-message__body">
-                      <div className="chat-message__label">{message.role === "assistant" ? "Agent" : "You"}</div>
-                      <div className="chat-message__text">{message.text || (chatBusy && message.role === "assistant" ? <span className="typing-indicator"><i /><i /><i /></span> : "")}</div>
+                  <div className="m-auto w-full max-w-sm text-center">
+                    <div className="mx-auto mb-3 grid size-11 place-items-center rounded-2xl bg-primary/10 text-primary">
+                      <Sparkles aria-hidden="true" className="size-5" />
+                    </div>
+                    <h3 className="text-sm font-semibold">Try your agent</h3>
+                    <p className="mx-auto mt-2 mb-5 max-w-[280px] text-xs leading-relaxed text-muted-foreground">
+                      Send a message to see how your flow responds. Your conversation stays private.
+                    </p>
+                    <p className="mb-2 text-left text-[10px] font-semibold tracking-[0.12em] text-muted-foreground">TRY ASKING</p>
+                    <div className="grid gap-2">
+                      <Button className="h-auto justify-between whitespace-normal px-3 py-2.5 text-left text-xs" onClick={() => setDraft("How can I get started?")} type="button" variant="outline">
+                        How can I get started? <ArrowRight aria-hidden="true" />
+                      </Button>
+                      <Button className="h-auto justify-between whitespace-normal px-3 py-2.5 text-left text-xs" onClick={() => setDraft("I need help with an order")} type="button" variant="outline">
+                        I need help with an order <ArrowRight aria-hidden="true" />
+                      </Button>
                     </div>
                   </div>
-                ))}
+                ) : (
+                  messages.map((message) => (
+                    <div className={cn("flex gap-2", message.role === "user" && "justify-end")} key={message.id}>
+                      {message.role === "assistant" && (
+                        <span className="grid size-6 shrink-0 place-items-center rounded-lg border border-primary/15 bg-primary/5 text-primary">
+                          <Sparkles aria-hidden="true" className="size-3.5" />
+                        </span>
+                      )}
+                      <div className={cn("grid min-w-0 max-w-[86%] gap-1", message.role === "user" && "justify-items-end")}>
+                        <div className="text-[10px] text-muted-foreground">{message.role === "assistant" ? "Agent" : "You"}</div>
+                        {message.role === "assistant" && message.steps && message.steps.length > 0 && (
+                          <RunSteps executionId={message.executionId} steps={message.steps} />
+                        )}
+                        <div className={cn(
+                          "whitespace-pre-wrap wrap-break-word rounded-xl border px-3 py-2 text-xs leading-relaxed",
+                          message.role === "user"
+                            ? "rounded-tr-sm border-primary bg-primary text-primary-foreground"
+                            : message.outcome === "error"
+                              ? "rounded-tl-sm border-destructive/30 bg-destructive/5 text-destructive"
+                              : message.outcome === "stopped"
+                                ? "rounded-tl-sm bg-muted/50 text-muted-foreground italic"
+                                : "rounded-tl-sm bg-muted/50 text-foreground"
+                        )}>
+                          {message.text || (chatBusy && message.role === "assistant" ? <LoaderCircle aria-label="Agent is responding" className="size-4 animate-spin text-primary" /> : "")}
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
                 <div ref={chatEndRef} />
               </div>
-              <form className="chat-composer" onSubmit={sendChat}>
-                <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleChatKeyDown} placeholder="Message your agent…" rows={2} maxLength={20_000} aria-label="Message your agent" />
-                <div className="chat-composer__bottom"><span><kbd>↵</kbd> to send · <kbd>⇧ ↵</kbd> for a new line</span><button className="send-button" type="submit" aria-label="Send message" disabled={!draft.trim() || chatBusy}>{chatBusy ? <span className="send-spinner" /> : <svg viewBox="0 0 20 20"><path d="M3 10h13M10 4l6 6-6 6" /></svg>}</button></div>
+              <form className="mx-3 mb-2 rounded-xl border bg-card p-3 shadow-sm focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/15" onSubmit={sendChat}>
+                <Textarea
+                  aria-label="Message your agent"
+                  className="min-h-12 resize-none border-0 bg-transparent px-0 py-1 text-sm shadow-none focus-visible:border-transparent focus-visible:ring-0"
+                  maxLength={20_000}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={handleChatKeyDown}
+                  placeholder="Message your agent…"
+                  rows={2}
+                  value={draft}
+                />
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-muted-foreground">
+                    <kbd className="rounded border bg-muted px-1 py-0.5 font-mono">Enter</kbd> to send · <kbd className="rounded border bg-muted px-1 py-0.5 font-mono">Shift + Enter</kbd> for a new line
+                  </span>
+                  {chatBusy ? (
+                    <Button aria-label="Stop generating" onClick={stopChat} size="icon" title="Stop generating" type="button" variant="outline">
+                      <CircleStop aria-hidden="true" />
+                    </Button>
+                  ) : (
+                    <Button aria-label="Send message" disabled={!draft.trim()} size="icon" type="submit">
+                      <Send aria-hidden="true" />
+                    </Button>
+                  )}
+                </div>
               </form>
-              <div className="chat-footnote"><span className="secure-icon">◇</span> Responses use your server-side OpenAI configuration</div>
-            </div>
-          ) : (
-            <div className="node-settings-panel">
+              <div className="flex items-center justify-center gap-1.5 px-2 pb-3 text-center text-[10px] text-muted-foreground">
+                <ShieldCheck aria-hidden="true" className="size-3.5 text-primary" />
+                Responses use your server-side OpenAI configuration
+              </div>
+            </TabsContent>
+
+            <TabsContent className="min-h-0 flex-1 overflow-y-auto pb-4" value="settings">
               {activeNode ? (
                 <>
-                  <div className="panel-title-row"><div><p className="eyebrow">NODE SETTINGS</p><h2>{activeNode.data.label}</h2></div><button className="icon-button icon-button--danger" onClick={() => {
-                    setNodes((current) => current.filter((node) => node.id !== activeNode.id));
-                    setEdges((current) => current.filter((edge) => edge.source !== activeNode.id && edge.target !== activeNode.id));
-                    setSelectedNodeId(null);
-                    markEdited();
-                  }} aria-label="Delete node"><svg viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2m-7 0 1 11h8l1-11M8.5 9v5M11.5 9v5" /></svg></button></div>
-                  <div className="node-kind-card"><span className={`palette-node__badge palette-node__badge--${activeNode.data.nodeType}`}>{paletteItems.find((item) => item.type === activeNode.data.nodeType)?.badge}</span><div><strong>{activeNode.data.nodeType === "directReply" ? "Direct Reply" : activeNode.data.nodeType === "customFunction" ? "Custom Function" : activeNode.data.nodeType[0].toUpperCase() + activeNode.data.nodeType.slice(1)}</strong><small>Agentflow node · {activeNode.id}</small></div></div>
-                  <label className="field-label">Node name<input value={activeNode.data.label} onChange={(event) => updateNodeLabel(event.target.value)} maxLength={80} /></label>
+                  <div className="flex items-start justify-between px-4 pb-4 pt-4">
+                    <div>
+                      <p className="text-[10px] font-semibold tracking-[0.13em] text-muted-foreground">NODE SETTINGS</p>
+                      <h2 className="mt-1 text-base font-semibold tracking-tight">{activeNode.data.label}</h2>
+                    </div>
+                    <Button
+                      aria-label="Delete node"
+                      onClick={() => {
+                        setNodes((current) => current.filter((node) => node.id !== activeNode.id));
+                        setEdges((current) => current.filter((edge) => edge.source !== activeNode.id && edge.target !== activeNode.id));
+                        setSelectedNodeId(null);
+                        markEdited();
+                      }}
+                      size="icon-sm"
+                      title="Delete node"
+                      type="button"
+                      variant="destructive"
+                    >
+                      <Trash2 aria-hidden="true" />
+                    </Button>
+                  </div>
+                  <div className="mx-4 mb-4 flex items-center gap-3 rounded-xl border bg-muted/30 p-3">
+                    <Badge className={cn("size-9 shrink-0 rounded-xl p-0 text-xs", paletteBadgeClasses[activeNode.data.nodeType])} variant="secondary">
+                      {paletteItems.find((item) => item.type === activeNode.data.nodeType)?.badge}
+                    </Badge>
+                    <div className="grid min-w-0 gap-1">
+                      <strong className="text-xs font-semibold">
+                        {nodeMetadata[activeNode.data.nodeType].title}
+                      </strong>
+                      <span className="truncate text-[10px] text-muted-foreground">Agentflow node · {activeNode.id}</span>
+                    </div>
+                  </div>
 
-                  {(activeNode.data.nodeType === "agent" || activeNode.data.nodeType === "llm") && (
-                    <>
-                      <label className="field-label">Model<select value={String(config.model ?? "gpt-6-luna")} onChange={(event) => updateNodeConfig("model", event.target.value)}><option value="gpt-6-luna">GPT-6 Luna</option><option value="gpt-6.1-terra">GPT-6.1 Terra</option><option value="gpt-6.1-sol">GPT-6.1 Sol</option></select></label>
-                      <label className="field-label">System instructions<textarea className="settings-textarea" value={String(config.systemPrompt ?? "")} onChange={(event) => updateNodeConfig("systemPrompt", event.target.value)} rows={6} maxLength={12_000} placeholder="Tell the agent what it should do…" /></label>
-                      <label className="field-label">Reasoning effort<select value={String(config.reasoningEffort ?? "low")} onChange={(event) => updateNodeConfig("reasoningEffort", event.target.value)}><option value="low">Low · faster</option><option value="medium">Medium · balanced</option><option value="high">High · more thorough</option></select></label>
-                      <label className="field-label">Max output tokens<input type="number" min="1" max="4096" value={Number(config.maxTokens ?? 1200)} onChange={(event) => updateNodeConfig("maxTokens", Number(event.target.value))} /></label>
-                    </>
-                  )}
+                  <div className="grid gap-2 px-4 pb-4">
+                    <Label htmlFor="node-name">Node name</Label>
+                    <Input id="node-name" maxLength={80} onChange={(event) => updateNodeLabel(event.target.value)} value={activeNode.data.label} />
+                  </div>
 
-                  {activeNode.data.nodeType === "directReply" && <label className="field-label">Reply message<textarea className="settings-textarea" value={String(config.message ?? "")} onChange={(event) => updateNodeConfig("message", event.target.value)} rows={5} maxLength={4000} placeholder="Write the response to send…" /><small className="field-hint">Use <code>{"{{input}}"}</code> to include the incoming message.</small></label>}
-
-                  {activeNode.data.nodeType === "condition" && (
-                    <>
-                      <label className="field-label">Operator<select value={String(config.operator ?? "contains")} onChange={(event) => updateNodeConfig("operator", event.target.value)}><option value="contains">Contains</option><option value="equals">Equals</option><option value="not equals">Does not equal</option><option value="is not empty">Is not empty</option></select></label>
-                      <label className="field-label">Value<input value={String(config.value ?? "")} onChange={(event) => updateNodeConfig("value", event.target.value)} /></label>
-                      <div className="settings-note">Connect the true and false handles to different next steps.</div>
-                    </>
-                  )}
-
-                  {activeNode.data.nodeType === "start" && <div className="settings-note settings-note--accent"><strong>Input variable</strong><span>question · the message sent by the user</span></div>}
-                  {activeNode.data.nodeType === "customFunction" && <div className="sandbox-notice"><span>!</span><div><strong>Code execution is paused</strong><p>Custom code will stay disabled until an isolated sandbox is configured.</p></div></div>}
-                  <div className="settings-panel-footer"><span>Changes save with your flow</span><button className="delete-node-link" onClick={() => {
-                    setNodes((current) => current.filter((node) => node.id !== activeNode.id));
-                    setEdges((current) => current.filter((edge) => edge.source !== activeNode.id && edge.target !== activeNode.id));
-                    setSelectedNodeId(null);
-                    markEdited();
-                  }}>Delete node</button></div>
+                  <NodeSettings
+                    key={activeNode.id}
+                    node={activeNode}
+                    onConfigChange={updateNodeConfig}
+                    onRemapSourceHandles={remapSourceHandles}
+                    stateKeys={stateKeys}
+                    upstream={upstreamNodes}
+                  />
+                  <div className="mx-4 mt-2 flex items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
+                    <span>Changes save with your flow</span>
+                    <Button
+                      className="h-auto px-1 text-destructive"
+                      onClick={() => {
+                        setNodes((current) => current.filter((node) => node.id !== activeNode.id));
+                        setEdges((current) => current.filter((edge) => edge.source !== activeNode.id && edge.target !== activeNode.id));
+                        setSelectedNodeId(null);
+                        markEdited();
+                      }}
+                      type="button"
+                      variant="link"
+                    >
+                      Delete node
+                    </Button>
+                  </div>
                 </>
               ) : (
-                <div className="settings-empty"><span className="settings-empty__icon">◇</span><p className="eyebrow">FLOW SETTINGS</p><h2>Choose a node</h2><p>Select a node on the canvas to edit its settings and behavior.</p><button className="button button--secondary" onClick={() => setRightTab("chat")}>Open test chat</button></div>
+                <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                  <span className="mb-4 grid size-11 place-items-center rounded-2xl border border-primary/15 bg-primary/5 text-primary">
+                    <Settings aria-hidden="true" className="size-5" />
+                  </span>
+                  <p className="text-[10px] font-semibold tracking-[0.13em] text-muted-foreground">FLOW SETTINGS</p>
+                  <h2 className="mt-1 text-sm font-semibold">Choose a node</h2>
+                  <p className="mt-2 mb-4 max-w-[240px] text-xs leading-relaxed text-muted-foreground">Select a node on the canvas to edit its settings and behavior.</p>
+                  <Button onClick={() => setRightTab("chat")} type="button" variant="outline">Open test chat</Button>
+                </div>
               )}
-            </div>
-          )}
+            </TabsContent>
+          </Tabs>
         </aside>
       </div>
 
-      <footer className="statusbar"><div><span className="online-indicator" /> Draft flow <i /> {nodes.length} nodes <i /> {edges.length} connections</div><div><span className="statusbar__shortcut">⌘ S</span> Save flow <i /> Help center <span className="statusbar__help">?</span></div></footer>
+      <footer className="flex h-[27px] shrink-0 items-center justify-between border-t bg-card px-3.5 text-[10px] text-muted-foreground max-[720px]:px-2 max-[720px]:text-[9px]">
+        <div className="flex items-center gap-2">
+          <span className="size-1.5 rounded-full bg-emerald-500" />
+          Draft flow <span className="text-border">·</span> {nodes.length} nodes <span className="text-border">·</span> {edges.length} connections
+        </div>
+        <div className="flex items-center gap-2 max-[720px]:gap-1">
+          <kbd className="rounded border bg-muted px-1 py-0.5 font-mono text-[9px]">⌘ S</kbd>
+          <span>Save flow</span><span className="text-border">·</span><span>Help center</span>
+          <CircleHelp aria-label="Help" className="size-3.5" />
+        </div>
+      </footer>
 
       <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} onAuthenticated={(email) => {
         setUser({ email });
@@ -623,5 +1038,58 @@ export function AgentBuilder() {
         void loadWorkspace();
       }} />
     </main>
+  );
+}
+
+function RunSteps({ steps, executionId }: { steps: RunStep[]; executionId?: string }) {
+  const [open, setOpen] = useState(false);
+  const running = steps.some((step) => step.status === "INPROGRESS");
+  const failed = steps.find((step) => step.status === "ERROR" || step.status === "TIMEOUT");
+  const totalMs = steps.reduce((sum, step) => sum + (step.elapsedMs ?? 0), 0);
+
+  return (
+    <div className="rounded-lg border bg-card text-[11px]">
+      <button
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-muted-foreground hover:text-foreground"
+        onClick={() => setOpen((value) => !value)}
+        type="button"
+      >
+        <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+        <span className="font-medium">
+          {running ? "Running" : failed ? "Stopped at" : "Ran"} {steps.length} step{steps.length === 1 ? "" : "s"}
+          {failed ? ` · ${failed.label}` : ""}
+        </span>
+        <span className="ml-auto flex items-center gap-1">
+          {steps.map((step) => (
+            <span className={cn("size-1.5 rounded-full", statusDotClasses[step.status])} key={step.nodeId} title={`${step.label}: ${step.status}`} />
+          ))}
+        </span>
+      </button>
+      {open && (
+        <ol className="grid gap-1 border-t px-2.5 py-2">
+          {steps.map((step) => (
+            <li className="grid gap-0.5" key={step.nodeId}>
+              <div className="flex items-center gap-2">
+                <span className={cn("size-1.5 shrink-0 rounded-full", statusDotClasses[step.status])} />
+                <span className="min-w-0 truncate font-medium text-foreground">{step.label}</span>
+                {step.branch && <Badge className="h-4 px-1 text-[9px]" variant="secondary">{step.branch}</Badge>}
+                <span className="ml-auto shrink-0 font-mono text-muted-foreground tabular-nums">
+                  {step.status === "INPROGRESS" ? "…" : `${step.elapsedMs ?? 0} ms`}
+                </span>
+              </div>
+              {step.error && <p className="pl-3.5 text-destructive">{step.error}</p>}
+              {!step.error && step.output && step.nodeType !== "start" && (
+                <p className="line-clamp-2 pl-3.5 text-muted-foreground">{step.output}</p>
+              )}
+            </li>
+          ))}
+          <li className="mt-1 flex justify-between border-t pt-1.5 font-mono text-[10px] text-muted-foreground">
+            <span title={executionId}>{executionId ? `execution ${executionId.slice(0, 8)}` : "execution pending"}</span>
+            <span>{totalMs} ms</span>
+          </li>
+        </ol>
+      )}
+    </div>
   );
 }

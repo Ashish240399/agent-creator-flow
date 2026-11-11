@@ -10,19 +10,19 @@ export class AppError extends Error {
   }
 }
 
+/**
+ * JSON error body in the PRD shape: { statusCode, success: false, message, stack }.
+ * `error` mirrors `message` for clients written against the earlier shape.
+ * The stack is never sent, so production and development behave the same.
+ */
+export function errorJson(status: number, message: string, extra: Record<string, unknown> = {}): Response {
+  return Response.json({ statusCode: status, success: false, message, error: message, stack: "", ...extra }, { status });
+}
+
 export function errorResponse(error: unknown): Response {
-  if (error instanceof AppError) {
-    return Response.json({ error: error.message }, { status: error.status });
-  }
-
-  if (error instanceof ZodError) {
-    return Response.json(
-      { error: "Invalid request", details: error.issues },
-      { status: 400 },
-    );
-  }
-
-  return Response.json({ error: "Unexpected server error" }, { status: 500 });
+  if (error instanceof AppError) return errorJson(error.status, error.message);
+  if (error instanceof ZodError) return errorJson(400, "Invalid request", { details: error.issues });
+  return errorJson(500, "Unexpected server error");
 }
 
 export function requireEnvironment(name: string): string {
