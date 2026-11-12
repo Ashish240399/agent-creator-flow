@@ -9,6 +9,7 @@ import { extractText as extractPdfText, getDocumentProxy } from "unpdf";
 import { z } from "zod";
 import { loaderOptionsSchema, STORAGE_LIMIT_BYTES, type LoaderOptions, type LoaderType, type StoreStatus, type UpsertCounts } from "@/lib/agentflow/document-config";
 import { buildChunks, chunkHash, planRecords, type ProcessedChunk } from "@/lib/agentflow/document-processing";
+import { serverModelKeysAllowed } from "@/lib/server/model-keys";
 import { scoreDocumentChunk } from "@/lib/agentflow/document-text";
 import { AppError } from "@/lib/server/errors";
 import { getDatabase } from "@/lib/server/mongo";
@@ -61,8 +62,8 @@ async function collections() {
 
 async function embeddingModel(store: DocumentStore): Promise<OpenAIEmbeddings> {
   const credential = store.credentialId ? (await resolveCredentialSecrets(store.workspaceId, new Set([store.credentialId])))[store.credentialId] : undefined;
-  const apiKey = credential?.apiKey || process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) throw new AppError("Configure an OpenAI credential or OPENAI_API_KEY for semantic search", 503);
+  const apiKey = credential?.apiKey || (serverModelKeysAllowed() ? process.env.OPENAI_API_KEY?.trim() : undefined);
+  if (!apiKey) throw new AppError("Semantic search needs your own OpenAI API key. Add it in Credentials and select it on this store.", 400);
   return new OpenAIEmbeddings({ apiKey, model: "text-embedding-3-small", dimensions: 1536, batchSize: 50 });
 }
 
@@ -134,6 +135,9 @@ export async function storageUsage(): Promise<{ usedBytes: number; limitBytes: n
 
 export async function createDocumentStore(workspaceId: string, input: z.infer<typeof storeInputSchema>): Promise<DocumentStore> {
   const now = new Date();
+  if (input.semantic && !input.credentialId && !serverModelKeysAllowed()) {
+    throw new AppError("Choose your OpenAI credential for semantic search, or turn semantic search off", 400);
+  }
   const store: DocumentStore = { id: randomUUID(), workspaceId, name: input.name, description: input.description, semantic: input.semantic, ...(input.credentialId ? { credentialId: input.credentialId } : {}), chunkCount: 0, createdAt: now, updatedAt: now };
   if (store.credentialId) await resolveCredentialSecrets(workspaceId, new Set([store.credentialId]));
   await (await collections()).stores.insertOne(store);

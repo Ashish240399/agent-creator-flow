@@ -33,6 +33,8 @@ type NodeSettingsProps = {
   tools: { id: string; name: string; kind: "customHttp" | "mcp"; selectedTools?: string[] }[];
   flows: { id: string; name: string }[];
   workspaceVariables: string[];
+  /** Whether the server allows falling back to its own model keys. */
+  serverModelKeys?: boolean;
   /** True for nodes inside an Iteration, which can read {{ $iteration }}. */
   insideIteration?: boolean;
   /** Flow state keys declared on the Start node. */
@@ -270,16 +272,18 @@ function ConditionEditor({ config, onConfigChange, onRemapSourceHandles }: Pick<
   );
 }
 
-function ModelFields({ idPrefix, config, credentials, onConfigChange }: { idPrefix: string; config: Record<string, unknown>; credentials: NodeSettingsProps["credentials"]; onConfigChange: NodeSettingsProps["onConfigChange"] }) {
+function ModelFields({ idPrefix, config, credentials, serverModelKeys, onConfigChange }: { idPrefix: string; config: Record<string, unknown>; credentials: NodeSettingsProps["credentials"]; serverModelKeys?: boolean; onConfigChange: NodeSettingsProps["onConfigChange"] }) {
   const provider = modelProviderOf(config);
   const catalog = MODEL_CATALOG[provider];
   const model = typeof config.model === "string" ? config.model : catalog[0]?.value ?? "";
   const known = catalog.some((item) => item.value === model);
-  const envKey = MODEL_PROVIDERS.find((item) => item.id === provider)?.envKey;
+  const providerLabel = MODEL_PROVIDERS.find((item) => item.id === provider)?.label ?? provider;
+  const envKey = serverModelKeys ? MODEL_PROVIDERS.find((item) => item.id === provider)?.envKey : undefined;
+  const ownKeys = credentials.filter((credential) => credential.provider === provider);
   return (
     <>
       <Field id={`${idPrefix}-provider`} label="Model provider">
-        <Select onValueChange={(value) => { const next = String(value ?? "openai") as keyof typeof MODEL_CATALOG; onConfigChange("provider", next); onConfigChange("model", MODEL_CATALOG[next][0]?.value ?? ""); onConfigChange("credentialId", undefined); }} value={provider}>
+        <Select onValueChange={(value) => { const next = String(value ?? "openai") as keyof typeof MODEL_CATALOG; onConfigChange("provider", next); onConfigChange("model", MODEL_CATALOG[next][0]?.value ?? ""); onConfigChange("credentialId", credentials.find((credential) => credential.provider === next)?.id); }} value={provider}>
           <SelectTrigger className="w-full" id={`${idPrefix}-provider`}><SelectValue /></SelectTrigger>
           <SelectContent>{MODEL_PROVIDERS.map((item) => <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>)}</SelectContent>
         </Select>
@@ -294,11 +298,17 @@ function ModelFields({ idPrefix, config, credentials, onConfigChange }: { idPref
         </Select>
         {!known && <Input aria-label="Model name" className="font-mono text-xs" maxLength={120} onChange={(event) => onConfigChange("model", event.target.value.trim())} placeholder="model-name" value={model} />}
       </Field>
-      <Field hint={envKey ? `Server default uses ${envKey}. Workspace credentials are encrypted at rest.` : "This provider needs a workspace credential."} id={`${idPrefix}-credential`} label="Credential">
+      <Field
+        hint={ownKeys.length
+          ? envKey ? `Server default uses ${envKey}. Your keys are encrypted at rest.` : "Your key is encrypted at rest and used only for your flows."
+          : <>Add your own {providerLabel} API key in <a className="text-primary underline" href="/workspace/resources">Credentials</a>, then select it here.</>}
+        id={`${idPrefix}-credential`}
+        label="Your API key"
+      >
         <Select onValueChange={(value) => onConfigChange("credentialId", value === "__server" ? undefined : String(value ?? ""))} value={typeof config.credentialId === "string" && config.credentialId ? config.credentialId : "__server"}>
           <SelectTrigger className="w-full" id={`${idPrefix}-credential`}><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="__server">{envKey ? "Server default" : "Choose a credential"}</SelectItem>
+            <SelectItem value="__server">{envKey ? "Server default" : "Choose your key"}</SelectItem>
             {credentials.filter((credential) => credential.provider === provider).map((credential) => <SelectItem key={credential.id} value={credential.id}>{credential.name}</SelectItem>)}
           </SelectContent>
         </Select>
@@ -348,7 +358,7 @@ function StructuredOutputEditor({ config, onConfigChange }: Pick<NodeSettingsPro
   );
 }
 
-export function NodeSettings({ node, credentials, documentStores, tools, flows, workspaceVariables, insideIteration, stateKeys, upstream, onConfigChange, onRemapSourceHandles }: NodeSettingsProps) {
+export function NodeSettings({ node, credentials, documentStores, tools, flows, workspaceVariables, insideIteration, serverModelKeys, stateKeys, upstream, onConfigChange, onRemapSourceHandles }: NodeSettingsProps) {
   const { nodeType, config } = node.data;
   const text = (key: string, fallback = "") => (typeof config[key] === "string" ? (config[key] as string) : fallback);
   const chips = (key: string) => (
@@ -404,7 +414,7 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
     const memoryOn = config.memory !== false;
     return (
       <>
-        <ModelFields config={config} credentials={credentials} idPrefix="node" onConfigChange={onConfigChange} />
+        <ModelFields config={config} credentials={credentials} serverModelKeys={serverModelKeys} idPrefix="node" onConfigChange={onConfigChange} />
         <Field hint={chips("systemPrompt")} id="node-system-prompt" label="System instructions">
           <Textarea className="min-h-32 resize-y" id="node-system-prompt" maxLength={12_000} onChange={(event) => onConfigChange("systemPrompt", event.target.value)} placeholder="Tell the agent what it should do…" rows={6} value={text("systemPrompt")} />
         </Field>
@@ -596,7 +606,7 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
       onConfigChange("scenarios", scenarios.filter((_, i) => i !== index));
     };
     return <>
-      <ModelFields config={config} credentials={credentials} idPrefix="condition-agent" onConfigChange={onConfigChange} />
+      <ModelFields config={config} credentials={credentials} serverModelKeys={serverModelKeys} idPrefix="condition-agent" onConfigChange={onConfigChange} />
       <Field hint={chips("instructions")} id="condition-agent-instructions" label="Instructions"><Textarea className="min-h-16" id="condition-agent-instructions" maxLength={4000} onChange={(event) => onConfigChange("instructions", event.target.value)} placeholder="You route customer messages for an online store." value={text("instructions")} /></Field>
       <Field hint={chips("inputMessage")} id="condition-agent-input" label="Input"><Textarea id="condition-agent-input" onChange={(event) => onConfigChange("inputMessage", event.target.value)} value={text("inputMessage", "{{ input }}")} /></Field>
       <SectionTitle>SCENARIOS</SectionTitle><div className="grid gap-2 px-4 pb-4">{scenarios.map((scenario, index) => <div className="flex gap-2" key={index}><Input aria-label={`Scenario ${index + 1}`} onChange={(event) => updateScenario(index, event.target.value)} placeholder={`Scenario ${index + 1}`} value={scenario} /><Button aria-label={`Remove scenario ${index + 1}`} onClick={() => removeScenario(index)} size="icon-sm" type="button" variant="ghost"><Trash2 /></Button></div>)}<Button onClick={() => onConfigChange("scenarios", [...scenarios, ""])} type="button" variant="outline"><Plus /> Add scenario</Button><p className="text-xs text-muted-foreground">The model chooses the first matching scenario or the else branch.</p></div>

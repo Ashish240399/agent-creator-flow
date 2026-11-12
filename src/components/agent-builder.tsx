@@ -307,6 +307,8 @@ export function AgentBuilder() {
   const [chatId, setChatId] = useState(() => crypto.randomUUID());
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
+  // Whether the server lets flows fall back to its own model keys (ALLOW_SERVER_MODEL_KEYS).
+  const [serverModelKeys, setServerModelKeys] = useState(false);
   const [flowConfig, setFlowConfig] = useState<FlowConfig>(DEFAULT_FLOW_CONFIG);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -314,7 +316,7 @@ export function AgentBuilder() {
 
   const activeNode = useMemo(() => nodes.find((node) => node.id === selectedNodeId) ?? null, [nodes, selectedNodeId]);
 
-  const issues = useMemo<FlowIssue[]>(() => collectFlowIssues(flowDataFor(nodes, edges, viewport)), [nodes, edges, viewport]);
+  const issues = useMemo<FlowIssue[]>(() => collectFlowIssues(flowDataFor(nodes, edges, viewport), { requireCredentials: Boolean(user) && !serverModelKeys }), [nodes, edges, viewport, user, serverModelKeys]);
   const blockingIssues = issues.filter((issue) => issue.severity === "error");
   const issueNodeIds = useMemo(() => new Set(issues.filter((issue) => issue.severity === "error").map((issue) => issue.nodeId)), [issues]);
   const displayNodes = useMemo(
@@ -379,6 +381,7 @@ export function AgentBuilder() {
       if (!sessionResponse.ok) return;
       const session = await sessionResponse.json();
       setUser(session.user);
+      setServerModelKeys(session.serverModelKeys === true);
       const [response, credentialsResponse, variablesResponse, storesResponse, toolsResponse] = await Promise.all([
         fetch("/api/flows", { cache: "no-store" }),
         fetch("/api/credentials", { cache: "no-store" }),
@@ -400,6 +403,13 @@ export function AgentBuilder() {
       if (!toolsResponse.ok) throw new Error(toolsResult.error || "Could not load tools.");
       const options = result.flows as FlowSummary[];
       setCredentials(credentialResult.credentials as CredentialSummary[]);
+      // Give model nodes without a key the user's own OpenAI key (a saved flow loaded next replaces these nodes).
+      const ownOpenAiKey = (credentialResult.credentials as CredentialSummary[] | undefined)?.find((credential) => credential.provider === "openai");
+      if (ownOpenAiKey) {
+        setNodes((current) => current.map((node) => ["agent", "llm", "conditionAgent"].includes(node.data.nodeType) && !node.data.config.credentialId && (node.data.config.provider ?? "openai") === "openai"
+          ? { ...node, data: { ...node.data, config: { ...node.data.config, credentialId: ownOpenAiKey.id } } }
+          : node));
+      }
       setWorkspaceVariables(variableResult.variables as VariableSummary[]);
       setDocumentStores(storesResult.stores as StoreSummary[]);
       setTools(toolsResult.tools as ToolSummary[]);
@@ -506,6 +516,11 @@ export function AgentBuilder() {
     } else {
       const slot = nodes.length;
       next = makeNode(id, kind, 270 + (slot % 2) * 250, 130 + Math.floor(slot / 2) * 170);
+    }
+    // Pre-select the workspace's own OpenAI key on new model nodes.
+    if (kind === "agent" || kind === "llm" || kind === "conditionAgent") {
+      const ownKey = credentials.find((credential) => credential.provider === "openai");
+      if (ownKey) next = { ...next, data: { ...next.data, config: { ...next.data.config, credentialId: ownKey.id } } };
     }
     setNodes((current) => parentsFirst([...current, next]));
     setSelectedNodeId(id);
@@ -1094,7 +1109,7 @@ export function AgentBuilder() {
               </form>
               <div className="flex items-center justify-center gap-1.5 px-2 pb-3 text-center text-[10px] text-muted-foreground">
                 <ShieldCheck aria-hidden="true" className="size-3.5 text-primary" />
-                Responses use your server-side OpenAI configuration
+                {serverModelKeys ? "Nodes without a key use the server's model key" : "Responses use your own model API keys"}
               </div>
             </TabsContent>
 
@@ -1141,6 +1156,7 @@ export function AgentBuilder() {
                   </div>
 
                   <NodeSettings
+                    serverModelKeys={serverModelKeys}
                     credentials={credentials}
                     documentStores={documentStores}
                     tools={tools}

@@ -233,7 +233,7 @@ function outgoingEdges(edges: FlowEdge[], nodeId: string) {
  * Lists every problem that would stop a run or make it behave unexpectedly.
  * Errors block running; warnings are shown but do not block.
  */
-export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">): FlowIssue[] {
+export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">, options: { requireCredentials?: boolean } = {}): FlowIssue[] {
   const issues: FlowIssue[] = [];
   const { nodes, edges } = flow;
   const ids = new Set(nodes.map((node) => node.id));
@@ -306,6 +306,9 @@ export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">)
 
     if ((kind === "agent" || kind === "llm" || kind === "conditionAgent") && !String(config.model ?? "").trim()) {
       issues.push({ nodeId: node.id, severity: "error", message: `${name}: choose a model.` });
+    }
+    if (options.requireCredentials && (kind === "agent" || kind === "llm" || kind === "conditionAgent") && !String(config.credentialId ?? "").trim()) {
+      issues.push({ nodeId: node.id, severity: "error", message: `${name}: select your own model API key. Add one in Credentials first.` });
     }
 
     if (kind === "directReply" && !String(config.message ?? "").trim()) {

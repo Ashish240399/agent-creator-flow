@@ -26,6 +26,7 @@ PRD section 17 defines Phase 3 as: the API dialog, widget, SDKs, flow configurat
 | Starter prompts (11.2) | Done | Shown in the test chat; the widget will use them too. |
 | Chat feedback (10, 11.2) | Done | Thumbs up or down on each answer: `POST /api/v1/feedback`, stored in `chat_feedback`, using the same access rules as the prediction endpoint. |
 | API code dialog (11) | Done | Configuration → Use in your app gives cURL, JavaScript and Python snippets pre-filled with the host, flow ID and key header, with an option to show the allowed override keys. |
+| Own model keys | Done | Every user brings their own model API key, as PRD section 1a requires ("builder supplies their own provider key"). Model nodes and semantic stores must select a workspace credential, and the validator says so. The server's keys are a fallback only when `ALLOW_SERVER_MODEL_KEYS=true`, for local testing. |
 | Chat type | Done | Messages from the test chat are `INTERNAL`; key or public calls are `EXTERNAL`. |
 | Prediction response | Done | Adds `sourceDocuments` and `usedTools` (JSON) and the matching stream events. |
 

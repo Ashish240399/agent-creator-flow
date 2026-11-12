@@ -5,7 +5,7 @@ import "server-only";
 
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from "@langchain/core/messages";
 import { HTTP_CREDENTIAL_PROVIDERS, modelProviderOf } from "@/lib/agentflow/credential-types";
-import { createChatModel, type EngineCredential } from "@/lib/agentflow/models";
+import { createChatModel, serverModelKeysAllowed, type EngineCredential } from "@/lib/agentflow/models";
 import {
   ANNOTATION_KINDS,
   canonicalNodeKind,
@@ -129,7 +129,7 @@ function stringConfig(config: Record<string, unknown>, key: string, fallback: st
 export function validateAgentflow(flowData: unknown): FlowDefinition {
   const parsed = FlowDefinitionSchema.safeParse(flowData);
   if (!parsed.success) throw new AppError("Flow data is invalid", 400);
-  const blocking = collectFlowIssues(parsed.data).filter((issue) => issue.severity === "error");
+  const blocking = collectFlowIssues(parsed.data, { requireCredentials: !serverModelKeysAllowed() }).filter((issue) => issue.severity === "error");
   if (blocking.length) throw new AppError(blocking[0].message, 400);
   return parsed.data;
 }

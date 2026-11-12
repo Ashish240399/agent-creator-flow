@@ -135,7 +135,16 @@ export function DocumentStoreManager() {
   }, []);
 
   useEffect(() => { void refreshStores().catch((cause) => setError(cause.message)); }, [refreshStores]);
-  useEffect(() => { void requestJson("/api/credentials", { cache: "no-store" }).then((result) => setCredentials(result.credentials)).catch(() => undefined); }, []);
+  const [serverModelKeys, setServerModelKeys] = useState(false);
+  useEffect(() => {
+    void requestJson("/api/credentials", { cache: "no-store" }).then((result) => {
+      setCredentials(result.credentials);
+      // Default to the user's own OpenAI key for embeddings.
+      const ownKey = (result.credentials as Credential[]).find((item) => item.provider === "openai");
+      if (ownKey) setCredentialId((current) => current || ownKey.id);
+    }).catch(() => undefined);
+    void requestJson("/api/auth/me", { cache: "no-store" }).then((result) => setServerModelKeys(result.serverModelKeys === true)).catch(() => undefined);
+  }, []);
   useEffect(() => {
     setResults([]); setPreview(null); setOpenLoader(null); setReplaceId(null); setLastCounts(null); setEditingStore(false);
     if (!selectedId) { setDetail(null); setLoaders([]); setHistory([]); return; }
@@ -311,7 +320,7 @@ export function DocumentStoreManager() {
             </div>
           )}
           <div className="space-y-2"><h2 className="text-sm font-semibold">Your stores</h2>{stores.map((store) => <button className={`w-full rounded-lg border p-3 text-left text-sm ${selectedId === store.id ? "border-primary bg-primary/5" : "hover:bg-muted"}`} key={store.id} onClick={() => setSelectedId(store.id)} type="button"><span className="flex items-center justify-between gap-2"><strong className="truncate">{store.name}</strong><span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${statusTone[store.status]}`}>{store.status}</span></span><span className="text-xs text-muted-foreground">{store.documentCount} loader{store.documentCount === 1 ? "" : "s"} · {store.chunkCount} chunks</span></button>)}{!stores.length && <p className="text-sm text-muted-foreground">No document stores yet.</p>}</div>
-          <form className="space-y-3 rounded-lg border p-3" onSubmit={createStore}><h2 className="text-sm font-semibold">New store</h2><Label htmlFor="store-name">Name</Label><Input id="store-name" maxLength={100} onChange={(event) => setName(event.target.value)} required value={name} /><Label htmlFor="store-description">Description</Label><Textarea id="store-description" maxLength={2000} onChange={(event) => setDescription(event.target.value)} value={description} /><label className="flex items-center gap-2 text-xs"><input checked={semantic} onChange={(event) => setSemantic(event.target.checked)} type="checkbox" />Semantic search with OpenAI embeddings</label>{semantic && <><Label htmlFor="store-credential">Embedding credential</Label><Select onValueChange={(value) => setCredentialId(value === "__server" ? "" : String(value ?? ""))} value={credentialId || "__server"}><SelectTrigger id="store-credential"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__server">Server default</SelectItem>{credentials.filter((item) => item.provider === "openai").map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select><p className="text-xs text-muted-foreground">Uses text-embedding-3-small and Atlas Vector Search; text ranking is used until the index is ready.</p></>}<Button disabled={busy} type="submit"><Plus /> Create store</Button></form>
+          <form className="space-y-3 rounded-lg border p-3" onSubmit={createStore}><h2 className="text-sm font-semibold">New store</h2><Label htmlFor="store-name">Name</Label><Input id="store-name" maxLength={100} onChange={(event) => setName(event.target.value)} required value={name} /><Label htmlFor="store-description">Description</Label><Textarea id="store-description" maxLength={2000} onChange={(event) => setDescription(event.target.value)} value={description} /><label className="flex items-center gap-2 text-xs"><input checked={semantic} onChange={(event) => setSemantic(event.target.checked)} type="checkbox" />Semantic search with OpenAI embeddings</label>{semantic && <><Label htmlFor="store-credential">Embedding credential</Label><Select onValueChange={(value) => setCredentialId(value === "__server" ? "" : String(value ?? ""))} value={credentialId || "__server"}><SelectTrigger id="store-credential"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__server">{serverModelKeys ? "Server default" : "Choose your key"}</SelectItem>{credentials.filter((item) => item.provider === "openai").map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select><p className="text-xs text-muted-foreground">{credentials.some((item) => item.provider === "openai") ? "Your OpenAI key embeds the text (text-embedding-3-small) for Atlas Vector Search; text ranking is used until the index is ready." : <>Add your own OpenAI API key in <a className="text-primary underline" href="/workspace/resources">Credentials</a> first, or turn semantic search off.</>}</p></>}<Button disabled={busy} type="submit"><Plus /> Create store</Button></form>
         </aside>
 
         <section className="min-w-0 space-y-6">
