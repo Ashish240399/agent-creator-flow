@@ -16,7 +16,12 @@ const propertySchema = z.object({
   required: z.boolean().default(false),
 });
 const headerSchema = z.record(z.string().regex(/^[A-Za-z0-9-]+$/), z.string().max(2000)).default({});
-const baseSchema = z.object({ name: z.string().regex(/^[a-z][a-z0-9_]*$/).max(60), description: z.string().trim().min(1).max(2000) });
+const baseSchema = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9_]*$/).max(60),
+  description: z.string().trim().min(1).max(2000),
+  iconUrl: z.string().url().max(500).refine((value) => value.startsWith("https://"), "Icon URL must use HTTPS").optional().or(z.literal("").transform(() => undefined)),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().or(z.literal("").transform(() => undefined)),
+});
 export const toolInputSchema = z.discriminatedUnion("kind", [
   baseSchema.extend({ kind: z.literal("customHttp"), endpoint: z.string().url().max(2000), method: z.enum(["GET", "POST"]).default("POST"), headers: headerSchema, properties: z.array(propertySchema).max(20) }),
   baseSchema.extend({ kind: z.literal("mcp"), endpoint: z.string().url().max(2000), transport: z.enum(["streamableHttp", "sse"]).default("streamableHttp"), headers: headerSchema, selectedTools: z.array(z.string().min(1).max(120)).max(30).default([]) }),

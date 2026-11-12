@@ -40,6 +40,23 @@ export async function safeRemoteFetch(input: string | URL | Request, init?: Requ
   return fetch(input, { ...init, redirect: "error", cache: "no-store", signal });
 }
 
+export async function limitedResponseBytes(response: Response, maxBytes = 65_536): Promise<Buffer> {
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const parts: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) throw new AppError("Remote response is too large", 502);
+      parts.push(value);
+    }
+    return Buffer.concat(parts);
+  } finally { await reader.cancel().catch(() => undefined); }
+}
+
 export async function limitedResponseText(response: Response, maxBytes = 65_536): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();

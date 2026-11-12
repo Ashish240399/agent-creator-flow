@@ -15,18 +15,22 @@ Environment values are server-only. Never commit `.env.local` or provider secret
 
 ## Knowledge and tools
 
-Create document stores from the workspace sidebar and upload PDF, DOCX, TXT, MD, CSV, JSON, or HTML files up to 5 MB. Stores with semantic search use OpenAI `text-embedding-3-small` and create an Atlas Vector Search index named `document_chunks_vector` on the `document_chunks` collection. Atlas builds that index asynchronously; the app uses bounded text ranking while it becomes available. A local MongoDB instance can use the text ranking path by creating a store with semantic search off. Attach stores to Agent or Retriever nodes.
+Phase 2 coverage against the PRD, item by item, is in [docs/phase-two-checklist.md](docs/phase-two-checklist.md).
 
-Create a Custom HTTP tool or a remote streamable HTTP MCP connection in Tools. Headers use `{{ $vars.NAME }}` references so secrets stay in encrypted workspace variables. Discover MCP actions, select the actions to expose, and save the tool. Agent nodes can plan calls to enabled tools; Tool nodes execute one action directly. The built-in Calculator uses an arithmetic parser. Remote requests require the host allowlist above and reject local or private addresses and redirects. JavaScript custom tools and local-command MCP servers are not enabled.
+**Credentials.** Add OpenAI, Azure OpenAI, Anthropic or Google Generative AI keys for model nodes, and bearer, basic or API-key-header credentials for HTTP nodes. Values are encrypted with `CREDENTIALS_ENCRYPTION_KEY` and never returned. `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` are optional server-wide fallbacks.
+
+**Document stores.** Add loaders from a file (PDF, DOCX, TXT, MD, CSV, JSON, JSONL, HTML up to 5 MB), a web page, or pasted text. Choose a splitter (recursive, character, token, Markdown, code, HTML to Markdown), add metadata, preview chunks, then process. A record manager stores a hash per chunk, so re-processing skips unchanged chunks and reports added, skipped and deleted counts. Chunks can be edited, added or deleted by hand. Source files are kept in GridFS so **Refresh all** can re-run every loader. Semantic stores use OpenAI `text-embedding-3-small` and create an Atlas Vector Search index named `document_chunks_vector` on `document_chunks`. Atlas builds that index asynchronously, so text ranking is used until it is ready. With a local MongoDB server, turn semantic search off. Attach stores to Agent nodes (as context, or as a `search_knowledge` tool) or to Retriever nodes. Programmatic upserts use `POST /api/v1/document-store/upsert/{storeId}` and `POST /api/v1/document-store/refresh/{storeId}`; each loader's **View API** button shows the request.
+
+**Tools.** Create a custom HTTP tool (input table or pasted JSON schema, icon and colour, import and export as JSON) or a remote MCP server over streamable HTTP or SSE. Headers use `{{ $vars.NAME }}` references so secrets stay in encrypted workspace variables. Discover MCP actions, select the ones to expose, and save. Built-in tools are Calculator, current date and time, Brave web search, and Request GET, POST, PUT and DELETE. Remote requests require `OUTBOUND_ALLOWED_HOSTS` and reject local or private addresses and redirects. JavaScript custom tools and local-command MCP servers are not enabled. For web search, create a workspace variable named `BRAVE_API_KEY` and add `api.search.brave.com` to `OUTBOUND_ALLOWED_HOSTS`.
+
+**Nodes.** Iteration is a container: select it and add nodes from the palette, or drag a node onto it. Children read `{{ $iteration }}`, `{{ $iteration.field }}` and `{{ $iteration.index }}`. LLM nodes can return structured JSON that later nodes read as `{{ nodeId.output.field }}`. Sticky Notes annotate the canvas and never run.
 
 Run `npm test`, `npm run typecheck`, and `npm run build` before reviewing a branch.
-Remote MCP connections support streamable HTTP and SSE transports.
-The optional built-in web search action uses the Brave Search API. Create a workspace variable named `BRAVE_API_KEY` and add `api.search.brave.com` to `OUTBOUND_ALLOWED_HOSTS` before enabling it.
 
 ### Phase 2 acceptance walkthrough
 
 1. Start the app with MongoDB, a usable OpenAI API key or workspace credential, `CREDENTIALS_ENCRYPTION_KEY`, and the exact public hostnames for the two remote tools in `OUTBOUND_ALLOWED_HOSTS`.
-2. In **Document stores**, create a store and upload a PDF. For a MongoDB server without Atlas Vector Search, turn off semantic search when creating the store. Confirm that **Test retrieval** returns a passage from the PDF.
+2. In **Document stores**, create a store and add a PDF loader. Use **Preview chunks** to check the split, then **Process and upsert**. For a MongoDB server without Atlas Vector Search, turn off semantic search when creating the store. Confirm that **Retrieval query** returns a passage from the PDF.
 3. In **Tools**, create a Custom HTTP tool with a public HTTPS endpoint and a small input schema. Add any authentication header through an encrypted workspace variable. Create an MCP server tool, discover its actions, enable one, and save it. Run each tool's **Test call**.
 4. On the canvas, connect **Start → Agent**. Attach the document store and both tools to the Agent. Save the flow, then ask a PDF-specific question in the test chat that requires both tools. The answer should use the PDF passage, and the Agent execution event should list both tool calls and the PDF source.
 

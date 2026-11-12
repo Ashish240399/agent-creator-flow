@@ -95,7 +95,16 @@ const paletteBadgeClasses: Record<NodeKind, string> = {
   conditionAgent: "bg-amber-500/10 text-amber-800 ring-1 ring-amber-500/20 dark:text-amber-300",
   loop: "bg-indigo-500/10 text-indigo-700 ring-1 ring-indigo-500/20 dark:text-indigo-300",
   executeFlow: "bg-purple-500/10 text-purple-700 ring-1 ring-purple-500/20 dark:text-purple-300",
+  iteration: "bg-sky-500/10 text-sky-700 ring-1 ring-sky-500/20 dark:text-sky-300",
+  stickyNote: "bg-yellow-500/15 text-yellow-800 ring-1 ring-yellow-500/25 dark:text-yellow-200",
 };
+
+const ITERATION_SIZE = { width: 460, height: 280 };
+
+/** React Flow needs a parent before its children in the node array. */
+function parentsFirst(nodes: CanvasNode[]): CanvasNode[] {
+  return [...nodes.filter((node) => !node.parentId), ...nodes.filter((node) => node.parentId)];
+}
 
 function makeNode(id: string, nodeType: NodeKind, x: number, y: number): CanvasNode {
   const labels: Record<NodeKind, string> = {
@@ -111,6 +120,8 @@ function makeNode(id: string, nodeType: NodeKind, x: number, y: number): CanvasN
     conditionAgent: "Condition Agent",
     loop: "Loop",
     executeFlow: "Execute Flow",
+    iteration: "Iteration",
+    stickyNote: "Note",
   };
   const config: Record<string, unknown> = {};
   if (nodeType === "start") {
@@ -124,13 +135,18 @@ function makeNode(id: string, nodeType: NodeKind, x: number, y: number): CanvasN
     config.reasoningEffort = "low";
     config.maxTokens = 1200;
     config.memory = true;
+    config.memoryType = "windowSize";
     config.memoryWindow = 20;
+    config.provider = "openai";
   }
+  if (nodeType === "agent") { config.knowledgeMode = "context"; config.returnSources = true; config.topK = 5; }
+  if (nodeType === "iteration") config.arrayInput = "{{ input }}";
+  if (nodeType === "stickyNote") config.text = "";
   if (nodeType === "directReply") config.message = "Thanks for reaching out. How can I help?";
-  if (nodeType === "retriever") { config.storeIds = []; config.query = "{{ input }}"; }
+  if (nodeType === "retriever") { config.storeIds = []; config.query = "{{ input }}"; config.topK = 5; config.outputFormat = "text"; }
   if (nodeType === "tool") { config.toolId = ""; config.arguments = "{}"; }
-  if (nodeType === "http") { config.method = "GET"; config.url = ""; config.headers = "{}"; config.body = ""; }
-  if (nodeType === "conditionAgent") { config.model = "gpt-6-luna"; config.scenarios = ["The user needs help with an order"]; config.inputMessage = "{{ input }}"; }
+  if (nodeType === "http") { config.method = "GET"; config.url = ""; config.headers = "{}"; config.queryParams = []; config.bodyType = "json"; config.body = ""; config.responseType = "json"; }
+  if (nodeType === "conditionAgent") { config.provider = "openai"; config.model = "gpt-6-luna"; config.scenarios = ["The user needs help with an order"]; config.inputMessage = "{{ input }}"; }
   if (nodeType === "loop") { config.loopBackTo = ""; config.maxLoopCount = 5; }
   if (nodeType === "executeFlow") { config.flowId = ""; config.inputMessage = "{{ input }}"; }
   if (nodeType === "condition") {
@@ -140,6 +156,7 @@ function makeNode(id: string, nodeType: NodeKind, x: number, y: number): CanvasN
     id,
     type: "agentFlowNode",
     position: { x, y },
+    ...(nodeType === "iteration" ? { ...ITERATION_SIZE } : {}),
     data: { nodeType, label: labels[nodeType], config },
   };
 }
@@ -165,12 +182,18 @@ function starterEdges(): Edge[] {
 
 function flowDataFor(nodes: CanvasNode[], edges: Edge[], viewport: { x: number; y: number; zoom: number }): FlowDefinition {
   return {
-    nodes: nodes.map(({ id, type, position, data }) => ({
-      id,
-      type,
-      position,
-      data: { nodeType: data.nodeType, label: data.label, config: data.config },
-    })),
+    nodes: nodes.map((node) => {
+      const width = node.data.nodeType === "iteration" ? node.width ?? node.measured?.width ?? ITERATION_SIZE.width : undefined;
+      const height = node.data.nodeType === "iteration" ? node.height ?? node.measured?.height ?? ITERATION_SIZE.height : undefined;
+      return {
+        id: node.id,
+        type: node.type,
+        position: node.position,
+        ...(node.parentId ? { parentId: node.parentId } : {}),
+        ...(width && height ? { width, height } : {}),
+        data: { nodeType: node.data.nodeType, label: node.data.label, config: node.data.config },
+      };
+    }),
     edges: edges.map(({ id, source, sourceHandle, target, targetHandle, type }) => ({
       id,
       source,
@@ -240,7 +263,19 @@ const paletteItems: { type: NodeKind; label: string; detail: string; badge: stri
   { type: "conditionAgent", label: "Condition Agent", detail: "Choose a branch with a model", badge: "AI" },
   { type: "loop", label: "Loop", detail: "Repeat up to a set count", badge: "↺" },
   { type: "executeFlow", label: "Execute Flow", detail: "Run another workspace flow", badge: "↗" },
+  { type: "iteration", label: "Iteration", detail: "Run nodes for each item", badge: "[]" },
+  { type: "stickyNote", label: "Sticky Note", detail: "Annotate the canvas", badge: "✎" },
 ];
+
+/** Restores container sizes and keeps children inside their Iteration. */
+function canvasNodesFrom(saved: FlowDefinition["nodes"]): CanvasNode[] {
+  return parentsFirst(saved.map((node) => {
+    const restored = { ...node, type: "agentFlowNode" } as CanvasNode;
+    if (node.parentId) restored.extent = "parent";
+    if (node.width && node.height) { restored.width = node.width; restored.height = node.height; }
+    return restored;
+  }));
+}
 
 export function AgentBuilder() {
   const router = useRouter();
@@ -317,7 +352,7 @@ export function AgentBuilder() {
     const flow = result.flow;
     setFlowId(flow.id);
     setFlowName(flow.name);
-    setNodes(flow.flowData.nodes as CanvasNode[]);
+    setNodes(canvasNodesFrom(flow.flowData.nodes));
     setEdges(flow.flowData.edges as Edge[]);
     if (flow.flowData.viewport) setViewport(flow.flowData.viewport);
     setSelectedNodeId(flow.flowData.nodes.find((node: CanvasNode) => node.data.nodeType === "agent")?.id ?? null);
@@ -445,9 +480,22 @@ export function AgentBuilder() {
   const addNode = (kind: NodeKind) => {
     if (kind === "start" && nodes.some((node) => node.data.nodeType === "start")) return;
     const id = `${kind}-${crypto.randomUUID().slice(0, 8)}`;
-    const slot = nodes.length;
-    const next = makeNode(id, kind, 270 + (slot % 2) * 250, 130 + Math.floor(slot / 2) * 170);
-    setNodes((current) => [...current, next]);
+    // With an Iteration (or one of its children) selected, new steps go inside it.
+    const container = activeNode?.data.nodeType === "iteration" ? activeNode : activeNode?.parentId ? nodes.find((node) => node.id === activeNode.parentId) : undefined;
+    const nestable = container && kind !== "start" && kind !== "iteration" && kind !== "stickyNote";
+    let next: CanvasNode;
+    if (nestable) {
+      const siblings = nodes.filter((node) => node.parentId === container.id).length;
+      next = { ...makeNode(id, kind, 24 + (siblings % 2) * 228, 70 + Math.floor(siblings / 2) * 110), parentId: container.id, extent: "parent" };
+    } else if (kind === "iteration") {
+      // Containers are large; place them below everything else so they do not cover nodes.
+      const bottom = nodes.filter((node) => !node.parentId).reduce((max, node) => Math.max(max, node.position.y + (node.height ?? node.measured?.height ?? 120)), 0);
+      next = makeNode(id, kind, 270, bottom + 80);
+    } else {
+      const slot = nodes.length;
+      next = makeNode(id, kind, 270 + (slot % 2) * 250, 130 + Math.floor(slot / 2) * 170);
+    }
+    setNodes((current) => parentsFirst([...current, next]));
     setSelectedNodeId(id);
     setRightTab("settings");
     markEdited();
@@ -850,7 +898,24 @@ export function AgentBuilder() {
               onConnect={handleConnect}
               onNodeClick={(_event, node) => { setSelectedNodeId(node.id); setRightTab("settings"); }}
               onPaneClick={() => setSelectedNodeId(null)}
-              onNodeDragStop={() => markEdited()}
+              onNodeDragStop={(_event, dragged) => {
+                markEdited();
+                const kind = dragged.data.nodeType;
+                if (dragged.parentId || kind === "start" || kind === "iteration" || kind === "stickyNote") return;
+                const instance = flowInstanceRef.current;
+                const target = instance?.getIntersectingNodes(dragged).find((node) => node.data.nodeType === "iteration");
+                if (!instance || !target) return;
+                // Dropping a step on an Iteration moves it inside; edges to outside nodes are removed.
+                const parentPosition = instance.getInternalNode(target.id)?.internals.positionAbsolute ?? target.position;
+                setNodes((current) => parentsFirst(current.map((node) => node.id === dragged.id
+                  ? { ...node, parentId: target.id, extent: "parent", position: { x: Math.max(12, dragged.position.x - parentPosition.x), y: Math.max(60, dragged.position.y - parentPosition.y) } }
+                  : node)));
+                setEdges((current) => current.filter((edge) => {
+                  if (edge.source !== dragged.id && edge.target !== dragged.id) return true;
+                  const other = nodes.find((node) => node.id === (edge.source === dragged.id ? edge.target : edge.source));
+                  return other?.parentId === target.id;
+                }));
+              }}
               onMoveEnd={(_event, nextViewport) => { setViewport(nextViewport); markEdited(); }}
               defaultViewport={viewport}
               fitView
@@ -1006,8 +1071,9 @@ export function AgentBuilder() {
                     <Button
                       aria-label="Delete node"
                       onClick={() => {
-                        setNodes((current) => current.filter((node) => node.id !== activeNode.id));
-                        setEdges((current) => current.filter((edge) => edge.source !== activeNode.id && edge.target !== activeNode.id));
+                        const removed = new Set([activeNode.id, ...nodes.filter((node) => node.parentId === activeNode.id).map((node) => node.id)]);
+                        setNodes((current) => current.filter((node) => !removed.has(node.id)));
+                        setEdges((current) => current.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target)));
                         setSelectedNodeId(null);
                         markEdited();
                       }}
@@ -1045,6 +1111,7 @@ export function AgentBuilder() {
                     node={activeNode}
                     onConfigChange={updateNodeConfig}
                     onRemapSourceHandles={remapSourceHandles}
+                    insideIteration={Boolean(activeNode.parentId)}
                     stateKeys={stateKeys}
                     upstream={upstreamNodes}
                     workspaceVariables={workspaceVariables.map((variable) => variable.name)}
@@ -1054,8 +1121,9 @@ export function AgentBuilder() {
                     <Button
                       className="h-auto px-1 text-destructive"
                       onClick={() => {
-                        setNodes((current) => current.filter((node) => node.id !== activeNode.id));
-                        setEdges((current) => current.filter((edge) => edge.source !== activeNode.id && edge.target !== activeNode.id));
+                        const removed = new Set([activeNode.id, ...nodes.filter((node) => node.parentId === activeNode.id).map((node) => node.id)]);
+                        setNodes((current) => current.filter((node) => !removed.has(node.id)));
+                        setEdges((current) => current.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target)));
                         setSelectedNodeId(null);
                         markEdited();
                       }}

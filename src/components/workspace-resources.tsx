@@ -9,9 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { CREDENTIAL_PROVIDERS, CREDENTIAL_TYPES, type CredentialProvider } from "@/lib/agentflow/credential-types";
 
-type Credential = { id: string; name: string; provider: "openai"; secretConfigured: boolean; updatedAt: string };
+type Credential = { id: string; name: string; provider: CredentialProvider; publicFields?: Record<string, string>; secretConfigured: boolean; updatedAt: string };
 type WorkspaceVariable = { id: string; name: string; type: "static" | "runtime"; valueConfigured: boolean; updatedAt: string };
 type ApiResult = Record<string, unknown> & { error?: string; message?: string };
 
@@ -32,7 +34,8 @@ export function WorkspaceResources() {
 
   const [credentialId, setCredentialId] = useState<string | null>(null);
   const [credentialName, setCredentialName] = useState("");
-  const [credentialApiKey, setCredentialApiKey] = useState("");
+  const [credentialProvider, setCredentialProvider] = useState<CredentialProvider>("openai");
+  const [credentialFields, setCredentialFields] = useState<Record<string, string>>({});
   const [variableId, setVariableId] = useState<string | null>(null);
   const [variableName, setVariableName] = useState("");
   const [variableType, setVariableType] = useState<"static" | "runtime">("static");
@@ -70,7 +73,8 @@ export function WorkspaceResources() {
   const resetCredentialForm = () => {
     setCredentialId(null);
     setCredentialName("");
-    setCredentialApiKey("");
+    setCredentialProvider("openai");
+    setCredentialFields({});
   };
 
   const resetVariableForm = () => {
@@ -89,7 +93,7 @@ export function WorkspaceResources() {
       const response = await fetch(credentialId ? `/api/credentials/${encodeURIComponent(credentialId)}` : "/api/credentials", {
         method: credentialId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: credentialName, provider: "openai", apiKey: credentialApiKey }),
+        body: JSON.stringify({ name: credentialName, provider: credentialProvider, fields: credentialFields }),
       });
       const result = await response.json().catch(() => ({})) as ApiResult;
       if (response.status === 401) { setSignedOut(true); return; }
@@ -217,21 +221,32 @@ export function WorkspaceResources() {
                       {credentials.map((item) => (
                         <li className="flex items-center gap-3 py-3" key={item.id}>
                           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><KeyRound aria-hidden="true" className="size-4" /></span>
-                          <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{item.name}</p><p className="mt-0.5 text-[11px] text-muted-foreground">OpenAI · key configured</p></div>
-                          <Button aria-label={`Edit ${item.name}`} disabled={busy} onClick={() => { setCredentialId(item.id); setCredentialName(item.name); setCredentialApiKey(""); setNotice(""); }} size="icon-sm" type="button" variant="ghost"><Pencil aria-hidden="true" /></Button>
+                          <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{item.name}</p><p className="mt-0.5 text-[11px] text-muted-foreground">{CREDENTIAL_TYPES[item.provider]?.label ?? item.provider} · secret configured</p></div>
+                          <Button aria-label={`Edit ${item.name}`} disabled={busy} onClick={() => { setCredentialId(item.id); setCredentialName(item.name); setCredentialProvider(item.provider); setCredentialFields({ ...(item.publicFields ?? {}) }); setNotice(""); }} size="icon-sm" type="button" variant="ghost"><Pencil aria-hidden="true" /></Button>
                           <Button aria-label={`Delete ${item.name}`} disabled={busy} onClick={() => void removeCredential(item)} size="icon-sm" type="button" variant="ghost"><Trash2 aria-hidden="true" /></Button>
                         </li>
                       ))}
                     </ul>
-                  ) : <Empty icon={<KeyRound aria-hidden="true" />} title="No credentials yet" detail="Add an OpenAI key, then select it on an Agent or LLM node." />}
+                  ) : <Empty icon={<KeyRound aria-hidden="true" />} title="No credentials yet" detail="Add a model provider key or an HTTP credential, then select it on a node." />}
                 </section>
 
                 <form className="h-fit rounded-xl border bg-card p-5" onSubmit={saveCredential}>
-                  <h2 className="font-semibold">{credentialId ? "Edit credential" : "Add OpenAI credential"}</h2>
+                  <h2 className="font-semibold">{credentialId ? "Edit credential" : "Add credential"}</h2>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Use a descriptive name so builders can identify the key without seeing its value.</p>
                   <div className="mt-5 grid gap-4">
                     <div className="grid gap-2"><Label htmlFor="credential-name">Name</Label><Input autoComplete="off" id="credential-name" maxLength={100} onChange={(event) => setCredentialName(event.target.value)} placeholder="Production OpenAI" required value={credentialName} /></div>
-                    <div className="grid gap-2"><Label htmlFor="credential-api-key">API key {credentialId && <span className="font-normal text-muted-foreground">(leave blank to keep current key)</span>}</Label><Input autoComplete="new-password" id="credential-api-key" maxLength={8192} onChange={(event) => setCredentialApiKey(event.target.value)} placeholder={credentialId ? "Enter a new key to replace it" : "sk-…"} required={!credentialId} type="password" value={credentialApiKey} /></div>
+                    <div className="grid gap-2"><Label htmlFor="credential-provider">Type</Label>
+                      <Select onValueChange={(value) => { setCredentialProvider(value as CredentialProvider); setCredentialFields({}); }} value={credentialProvider}>
+                        <SelectTrigger className="w-full" id="credential-provider"><SelectValue /></SelectTrigger>
+                        <SelectContent>{CREDENTIAL_PROVIDERS.map((provider) => <SelectItem key={provider} value={provider}>{CREDENTIAL_TYPES[provider].label}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </div>
+                    {CREDENTIAL_TYPES[credentialProvider].fields.map((field) => (
+                      <div className="grid gap-2" key={field.name}>
+                        <Label htmlFor={`credential-${field.name}`}>{field.label} {credentialId && field.secret && <span className="font-normal text-muted-foreground">(leave blank to keep current value)</span>}</Label>
+                        <Input autoComplete={field.secret ? "new-password" : "off"} id={`credential-${field.name}`} maxLength={8192} onChange={(event) => setCredentialFields((current) => ({ ...current, [field.name]: event.target.value }))} placeholder={field.secret && credentialId ? "Enter a new value to replace it" : "placeholder" in field ? field.placeholder : undefined} required={!(field.secret && credentialId)} type={field.secret ? "password" : "text"} value={credentialFields[field.name] ?? ""} />
+                      </div>
+                    ))}
                     <div className="flex gap-2"><Button disabled={busy} type="submit">{busy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Plus aria-hidden="true" />}{credentialId ? "Save changes" : "Save credential"}</Button>{credentialId && <Button onClick={resetCredentialForm} type="button" variant="outline">Cancel</Button>}</div>
                   </div>
                 </form>

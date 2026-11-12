@@ -2,22 +2,26 @@ import "server-only";
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { CREDENTIAL_PROVIDERS, CREDENTIAL_TYPES, type CredentialProvider } from "@/lib/agentflow/credential-types";
 import { AppError, requireEnvironment } from "@/lib/server/errors";
 import { getDatabase } from "@/lib/server/mongo";
-
-const credentialProviders = ["openai"] as const;
-
-type CredentialProvider = (typeof credentialProviders)[number];
 
 type CredentialRecord = {
   id: string;
   workspaceId: string;
   name: string;
   provider: CredentialProvider;
-  encryptedApiKey: string;
+  /** Phase 2 records stored one OpenAI key; read as { apiKey }. */
+  encryptedApiKey?: string;
+  /** Every field, secret or not, encrypted as one JSON object. */
+  encryptedData?: string;
+  /** Non-secret fields, kept in clear so the edit form can show them. */
+  publicFields?: Record<string, string>;
   createdAt: Date;
   updatedAt: Date;
 };
+
+export type ResolvedCredential = { provider: CredentialProvider; apiKey: string; fields: Record<string, string> };
 
 type VariableRecord = {
   id: string;
@@ -29,17 +33,59 @@ type VariableRecord = {
   updatedAt: Date;
 };
 
+const providerSchema = z.enum(CREDENTIAL_PROVIDERS as [CredentialProvider, ...CredentialProvider[]]);
+const fieldValuesSchema = z.record(z.string().max(60), z.string().trim().max(8192)).default({});
+
+// `apiKey` at the top level is accepted for clients written against the single-key form.
 export const credentialCreateSchema = z.object({
   name: z.string().trim().min(1).max(100),
-  provider: z.enum(credentialProviders),
-  apiKey: z.string().trim().min(1).max(8192),
+  provider: providerSchema,
+  apiKey: z.string().trim().max(8192).optional(),
+  fields: fieldValuesSchema,
 });
 
-export const credentialUpdateSchema = z.object({
-  name: z.string().trim().min(1).max(100),
-  provider: z.enum(credentialProviders),
-  apiKey: z.string().trim().max(8192).optional(),
-});
+export const credentialUpdateSchema = credentialCreateSchema;
+
+/** Checks field names against the provider definition and, when creating, that every required field is present. */
+function normalizeFields(
+  provider: CredentialProvider,
+  input: { apiKey?: string; fields: Record<string, string> },
+  existing?: Record<string, string>,
+): Record<string, string> {
+  const definition = CREDENTIAL_TYPES[provider];
+  const supplied: Record<string, string> = { ...input.fields };
+  if (input.apiKey && !supplied.apiKey) supplied.apiKey = input.apiKey;
+  const allowed = new Set<string>(definition.fields.map((field) => field.name));
+  for (const name of Object.keys(supplied)) {
+    if (!allowed.has(name)) throw new AppError(`${definition.label} credentials have no field named ${name}`, 400);
+  }
+  const result: Record<string, string> = {};
+  for (const field of definition.fields) {
+    const value = supplied[field.name]?.trim();
+    // A blank secret on edit keeps the stored value.
+    const next = value || (field.secret && existing ? existing[field.name] ?? "" : value ?? "");
+    if (!next && !("optional" in field && field.optional)) throw new AppError(`Enter ${field.label.toLowerCase()} for this ${definition.label} credential`, 400);
+    if (next) result[field.name] = next;
+  }
+  if (provider === "httpApiKey" && result.headerName && !/^[A-Za-z0-9-]{1,60}$/.test(result.headerName)) {
+    throw new AppError("Header name may contain letters, digits and hyphens only", 400);
+  }
+  return result;
+}
+
+function publicFieldsOf(provider: CredentialProvider, fields: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(CREDENTIAL_TYPES[provider].fields.filter((field) => !field.secret && fields[field.name]).map((field) => [field.name, fields[field.name]]));
+}
+
+function credentialFields(record: CredentialRecord): Record<string, string> {
+  if (record.encryptedData) {
+    const parsed: unknown = JSON.parse(decrypt(record.encryptedData));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new AppError("Stored credential has an invalid format", 500);
+    return Object.fromEntries(Object.entries(parsed).map(([key, value]) => [key, String(value)]));
+  }
+  if (record.encryptedApiKey) return { apiKey: decrypt(record.encryptedApiKey) };
+  return {};
+}
 
 const variableNameSchema = z.string().trim().min(1).max(60).regex(/^[A-Za-z][A-Za-z0-9_]*$/);
 
@@ -57,6 +103,8 @@ export type WorkspaceCredential = {
   id: string;
   name: string;
   provider: CredentialProvider;
+  /** Non-secret fields such as an Azure instance name or a header name. */
+  publicFields: Record<string, string>;
   secretConfigured: true;
   createdAt: Date;
   updatedAt: Date;
@@ -124,6 +172,7 @@ function publicCredential(record: CredentialRecord): WorkspaceCredential {
     id: record.id,
     name: record.name,
     provider: record.provider,
+    publicFields: record.publicFields ?? {},
     secretConfigured: true,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
@@ -152,12 +201,14 @@ export async function createCredential(
   input: z.infer<typeof credentialCreateSchema>,
 ): Promise<WorkspaceCredential> {
   const now = new Date();
+  const fields = normalizeFields(input.provider, input);
   const record: CredentialRecord = {
     id: randomUUID(),
     workspaceId,
     name: input.name,
     provider: input.provider,
-    encryptedApiKey: encrypt(input.apiKey),
+    encryptedData: encrypt(JSON.stringify(fields)),
+    publicFields: publicFieldsOf(input.provider, fields),
     createdAt: now,
     updatedAt: now,
   };
@@ -174,15 +225,20 @@ export async function updateCredential(
   const { credentials } = await collections();
   const current = await credentials.findOne({ workspaceId, id });
   if (!current) throw new AppError("Credential not found", 404);
+  // Secrets are kept only when the provider stays the same.
+  const existing = current.provider === input.provider ? credentialFields(current) : undefined;
+  const fields = normalizeFields(input.provider, input, existing);
   const result = await credentials.findOneAndUpdate(
     { workspaceId, id },
     {
       $set: {
         name: input.name,
         provider: input.provider,
-        ...(input.apiKey ? { encryptedApiKey: encrypt(input.apiKey) } : {}),
+        encryptedData: encrypt(JSON.stringify(fields)),
+        publicFields: publicFieldsOf(input.provider, fields),
         updatedAt: new Date(),
       },
+      $unset: { encryptedApiKey: "" },
     },
     { returnDocument: "after" },
   );
@@ -312,15 +368,16 @@ export async function resolveWorkspaceVariables(
 export async function resolveCredentialSecrets(
   workspaceId: string,
   credentialIds: Set<string>,
-): Promise<Record<string, { provider: CredentialProvider; apiKey: string }>> {
+): Promise<Record<string, ResolvedCredential>> {
   if (!credentialIds.size) return {};
   const { credentials } = await collections();
   const records = await credentials.find({ workspaceId, id: { $in: [...credentialIds] } }).toArray();
-  const resolved: Record<string, { provider: CredentialProvider; apiKey: string }> = {};
+  const resolved: Record<string, ResolvedCredential> = {};
   for (const id of credentialIds) {
     const record = records.find((candidate) => candidate.id === id);
     if (!record) throw new AppError("A selected credential no longer exists in this workspace", 400);
-    resolved[id] = { provider: record.provider, apiKey: decrypt(record.encryptedApiKey) };
+    const fields = credentialFields(record);
+    resolved[id] = { provider: record.provider, apiKey: fields.apiKey ?? fields.token ?? "", fields };
   }
   return resolved;
 }

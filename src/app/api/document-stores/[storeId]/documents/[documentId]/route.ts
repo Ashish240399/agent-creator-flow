@@ -1,9 +1,22 @@
-import { deleteStoreDocument } from "@/lib/server/document-stores";
+import { deleteStoreDocument, processLoader } from "@/lib/server/document-stores";
+import { readLoaderRequest } from "@/lib/server/loader-requests";
 import { errorJson, errorResponse } from "@/lib/server/errors";
 import { getSession } from "@/lib/server/session";
 
 export const runtime = "nodejs";
+export const maxDuration = 300;
 type Context = { params: Promise<{ storeId: string; documentId: string }> };
+
+/** Re-processes a loader with new settings, and optionally a new source. Unchanged chunks are skipped. */
+export async function PUT(request: Request, { params }: Context) {
+  try {
+    const session = await getSession();
+    if (!session) return errorJson(401, "Authentication required");
+    const { storeId, documentId } = await params;
+    const { input, options } = await readLoaderRequest(request);
+    return Response.json(await processLoader(session.workspaceId, storeId, input, options, documentId));
+  } catch (error) { return errorResponse(error); }
+}
 
 export async function DELETE(_request: Request, { params }: Context) {
   try {

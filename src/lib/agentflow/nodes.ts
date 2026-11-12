@@ -2,9 +2,63 @@
 
 import type { FlowDefinition, FlowEdge, FlowNode } from "@/lib/agentflow/types";
 
-export type NodeKind = "start" | "agent" | "llm" | "condition" | "conditionAgent" | "loop" | "executeFlow" | "directReply" | "customFunction" | "retriever" | "tool" | "http";
+export type NodeKind = "start" | "agent" | "llm" | "condition" | "conditionAgent" | "loop" | "executeFlow" | "directReply" | "customFunction" | "retriever" | "tool" | "http" | "iteration" | "stickyNote";
 
-export const SUPPORTED_NODE_KINDS: NodeKind[] = ["start", "agent", "llm", "condition", "conditionAgent", "loop", "executeFlow", "directReply", "customFunction", "retriever", "tool", "http"];
+export const SUPPORTED_NODE_KINDS: NodeKind[] = ["start", "agent", "llm", "condition", "conditionAgent", "loop", "executeFlow", "directReply", "customFunction", "retriever", "tool", "http", "iteration", "stickyNote"];
+
+/** Canvas-only node kinds that never execute. */
+export const ANNOTATION_KINDS = new Set<string>(["stickyNote"]);
+
+export const MAX_ITERATION_ITEMS = 50;
+
+export type StructuredField = { key: string; type: "string" | "number" | "boolean" | "enum" | "array" | "object"; enumValues?: string; description?: string };
+
+/** Reads the LLM node's JSON structured output table. */
+export function structuredFields(value: unknown): StructuredField[] {
+  if (!Array.isArray(value)) return [];
+  const types = ["string", "number", "boolean", "enum", "array", "object"];
+  return value
+    .map(record)
+    .map((item) => ({
+      key: String(item.key ?? "").trim(),
+      type: (types.includes(String(item.type)) ? item.type : "string") as StructuredField["type"],
+      enumValues: String(item.enumValues ?? ""),
+      description: String(item.description ?? ""),
+    }))
+    .filter((item) => /^[A-Za-z_][A-Za-z0-9_]{0,59}$/.test(item.key));
+}
+
+/** JSON schema for the structured output table. */
+export function structuredOutputSchema(fields: StructuredField[]): Record<string, unknown> {
+  const property = (field: StructuredField): Record<string, unknown> => {
+    const description = field.description ? { description: field.description } : {};
+    if (field.type === "enum") {
+      const values = (field.enumValues ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+      return { type: "string", enum: values.length ? values : [""], ...description };
+    }
+    if (field.type === "array") return { type: "array", items: { type: "string" }, ...description };
+    if (field.type === "object") return { type: "object", additionalProperties: { type: "string" }, ...description };
+    return { type: field.type, ...description };
+  };
+  return {
+    type: "object",
+    properties: Object.fromEntries(fields.map((field) => [field.key, property(field)])),
+    required: fields.map((field) => field.key),
+    additionalProperties: false,
+  };
+}
+
+/** The node ID of the Iteration container a node sits in, if any. */
+export function parentOf(node: Pick<FlowNode, "parentId">): string | undefined {
+  return typeof node.parentId === "string" && node.parentId ? node.parentId : undefined;
+}
+
+/** The child node that runs first inside an Iteration: the one with no incoming edge from a sibling. */
+export function iterationEntries(flow: Pick<FlowDefinition, "nodes" | "edges">, iterationId: string): FlowNode[] {
+  const children = flow.nodes.filter((node) => parentOf(node) === iterationId && !ANNOTATION_KINDS.has(canonicalNodeKind(node)));
+  const childIds = new Set(children.map((node) => node.id));
+  return children.filter((node) => !flow.edges.some((edge) => edge.target === node.id && childIds.has(edge.source)));
+}
 
 export type ConditionValueType = "string" | "number" | "boolean";
 
@@ -55,6 +109,8 @@ export function canonicalNodeKind(node: Pick<FlowNode, "type" | "data">): string
   const raw = String(node.data.nodeType ?? node.data.kind ?? node.type ?? "");
   const normalized = raw.toLowerCase().replace(/[\s_-]/g, "");
   if (normalized.includes("start")) return "start";
+  if (normalized.includes("stickynote")) return "stickyNote";
+  if (normalized.includes("iteration")) return "iteration";
   if (normalized.includes("conditionagent")) return "conditionAgent";
   if (normalized === "loop" || normalized.includes("loopagentflow")) return "loop";
   if (normalized.includes("executeflow")) return "executeFlow";
@@ -185,6 +241,7 @@ export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">)
 
   if (ids.size !== nodes.length) issues.push({ severity: "error", message: "Every node must have a unique ID." });
 
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
   const starts = nodes.filter((node) => canonicalNodeKind(node) === "start");
   if (starts.length === 0) issues.push({ severity: "error", message: "Add a Start node. Every Agentflow needs exactly one." });
   if (starts.length > 1) {
@@ -198,12 +255,14 @@ export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">)
       issues.push({ severity: "error", message: "A connection points to a node that is no longer on the canvas." });
     } else if (edge.source === edge.target) {
       issues.push({ nodeId: edge.source, severity: "error", message: "A node cannot connect to itself." });
+    } else if (parentOf(nodeById.get(edge.source)!) !== parentOf(nodeById.get(edge.target)!)) {
+      issues.push({ nodeId: edge.target, severity: "error", message: "Connections cannot cross the edge of an Iteration. Connect to the Iteration node itself instead." });
     }
   }
 
   const declaredState = new Set(starts[0] ? keyValueList(nodeConfig(starts[0]).flowState).map((item) => item.key) : []);
 
-  // Reachability from Start.
+  // Reachability from Start. Nodes inside a reachable Iteration are reachable too.
   const reachable = new Set<string>();
   const queue = starts[0] ? [starts[0].id] : [];
   while (queue.length) {
@@ -211,6 +270,7 @@ export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">)
     if (reachable.has(id)) continue;
     reachable.add(id);
     for (const edge of outgoingEdges(edges, id)) queue.push(edge.target);
+    for (const child of iterationEntries(flow, id)) queue.push(child.id);
   }
 
   for (const node of nodes) {
@@ -221,6 +281,19 @@ export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">)
     if (!SUPPORTED_NODE_KINDS.includes(kind as NodeKind)) {
       issues.push({ nodeId: node.id, severity: "error", message: `${name}: this node type is not supported yet.` });
       continue;
+    }
+    if (ANNOTATION_KINDS.has(kind)) continue;
+
+    const parentId = parentOf(node);
+    if (parentId) {
+      const parent = nodeById.get(parentId);
+      if (!parent || canonicalNodeKind(parent) !== "iteration") {
+        issues.push({ nodeId: node.id, severity: "error", message: `${name}: nodes can only be placed inside an Iteration.` });
+      } else if (kind === "iteration") {
+        issues.push({ nodeId: node.id, severity: "error", message: `${name}: an Iteration cannot sit inside another Iteration.` });
+      } else if (kind === "start") {
+        issues.push({ nodeId: node.id, severity: "error", message: "The Start node cannot sit inside an Iteration." });
+      }
     }
 
     if (starts[0] && !reachable.has(node.id)) {
@@ -259,6 +332,24 @@ export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">)
         issues.push({ nodeId: node.id, severity: "error", message: `${name}: loop count must be 1 to 10.` });
       }
     }
+    if (kind === "loop" && typeof config.loopBackTo === "string" && ids.has(config.loopBackTo) && parentOf(nodeById.get(config.loopBackTo)!) !== parentId) {
+      issues.push({ nodeId: node.id, severity: "error", message: `${name}: a Loop can only jump to a node in the same Iteration scope.` });
+    }
+    if (kind === "iteration") {
+      if (!String(config.arrayInput ?? "").trim()) {
+        issues.push({ nodeId: node.id, severity: "error", message: `${name}: set the array to iterate over.` });
+      }
+      const entries = iterationEntries(flow, node.id);
+      if (entries.length === 0) {
+        issues.push({ nodeId: node.id, severity: "error", message: `${name}: drag at least one node inside the Iteration.` });
+      } else if (entries.length > 1) {
+        issues.push({ nodeId: node.id, severity: "error", message: `${name}: connect the nodes inside the Iteration into one path with a single first step.` });
+      }
+    }
+    if (kind === "llm" && Array.isArray(config.structuredOutput) && config.structuredOutput.length && structuredFields(config.structuredOutput).length !== config.structuredOutput.length) {
+      issues.push({ nodeId: node.id, severity: "error", message: `${name}: every structured output key must start with a letter and use letters, digits or underscores.` });
+    }
+
     if (kind === "executeFlow" && !String(config.flowId ?? "").trim()) {
       issues.push({ nodeId: node.id, severity: "error", message: `${name}: select a flow to execute.` });
     }
@@ -306,4 +397,10 @@ export const VARIABLE_SUGGESTIONS: { token: string; description: string }[] = [
   { token: "{{ current_date_time }}", description: "Server time" },
   { token: "{{ $flow.sessionId }}", description: "Memory session ID" },
   { token: "{{ $flow.chatId }}", description: "Conversation ID" },
+];
+
+/** Extra chips offered to nodes placed inside an Iteration. */
+export const ITERATION_VARIABLES: { token: string; description: string }[] = [
+  { token: "{{ $iteration }}", description: "Current item" },
+  { token: "{{ $iteration.index }}", description: "Current item position, from 0" },
 ];
