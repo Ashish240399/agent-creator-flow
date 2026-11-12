@@ -28,7 +28,9 @@ import {
   LayoutGrid,
   LoaderCircle,
   MessageSquareText,
-  MoreHorizontal,
+  SlidersHorizontal,
+  ThumbsDown,
+  ThumbsUp,
   PanelLeftClose,
   Play,
   Plus,
@@ -44,6 +46,8 @@ import {
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { AuthDialog } from "@/components/auth-dialog";
+import { FlowConfigDialog } from "@/components/flow-config-dialog";
+import { DEFAULT_FLOW_CONFIG, type FlowConfig } from "@/lib/agentflow/flow-config";
 import { FlowNode, nodeMetadata, statusDotClasses, type CanvasNode, type FlowNodeData, type NodeKind, type NodeRunStatus } from "@/components/flow-nodes";
 import { NodeSettings, type EdgeHandleRemap } from "@/components/node-settings";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -76,6 +80,8 @@ type ChatMessage = {
   text: string;
   steps?: RunStep[];
   executionId?: string;
+  chatMessageId?: string;
+  feedback?: "THUMBS_UP" | "THUMBS_DOWN";
   outcome?: "error" | "stopped";
 };
 type AuthenticatedUser = { email: string };
@@ -211,7 +217,7 @@ async function readEventStream(
   callbacks: {
     onToken: (token: string) => void;
     onNode: (event: RunStep) => void;
-    onMetadata: (data: { executionId?: string }) => void;
+    onMetadata: (data: { executionId?: string; chatMessageId?: string }) => void;
     onError: (message: string, stopped: boolean) => void;
   },
 ) {
@@ -300,6 +306,8 @@ export function AgentBuilder() {
   const [chatBusy, setChatBusy] = useState(false);
   const [chatId, setChatId] = useState(() => crypto.randomUUID());
   const [checklistOpen, setChecklistOpen] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
+  const [flowConfig, setFlowConfig] = useState<FlowConfig>(DEFAULT_FLOW_CONFIG);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const flowInstanceRef = useRef<ReactFlowInstance<CanvasNode, Edge> | null>(null);
@@ -352,6 +360,10 @@ export function AgentBuilder() {
     const flow = result.flow;
     setFlowId(flow.id);
     setFlowName(flow.name);
+    void fetch(`/api/flows/${encodeURIComponent(flow.id)}/config`, { cache: "no-store" })
+      .then((configResponse) => (configResponse.ok ? configResponse.json() : null))
+      .then((configResult) => setFlowConfig(configResult?.config ?? DEFAULT_FLOW_CONFIG))
+      .catch(() => setFlowConfig(DEFAULT_FLOW_CONFIG));
     setNodes(canvasNodesFrom(flow.flowData.nodes));
     setEdges(flow.flowData.edges as Edge[]);
     if (flow.flowData.viewport) setViewport(flow.flowData.viewport);
@@ -503,6 +515,7 @@ export function AgentBuilder() {
 
   const createNewFlow = () => {
     setFlowId(null);
+    setFlowConfig(DEFAULT_FLOW_CONFIG);
     setFlowName("Untitled agent");
     setNodes(starterNodes());
     setEdges(starterEdges());
@@ -603,7 +616,7 @@ export function AgentBuilder() {
             return { ...message, steps: next };
           });
         },
-        onMetadata: ({ executionId }) => patchAssistant((message) => ({ ...message, executionId })),
+        onMetadata: ({ executionId, chatMessageId }) => patchAssistant((message) => ({ ...message, executionId: executionId ?? message.executionId, chatMessageId: chatMessageId ?? message.chatMessageId })),
         onError: (text, stopped) => patchAssistant((message) => ({ ...message, text: message.text || text, outcome: stopped ? "stopped" : "error" })),
       });
     } catch (error) {
@@ -620,6 +633,26 @@ export function AgentBuilder() {
   };
 
   const stopChat = () => abortRef.current?.abort();
+
+  const openConfiguration = async () => {
+    if (!user) { setAuthOpen(true); return; }
+    const id = flowId ?? await saveFlow();
+    if (id) setConfigOpen(true);
+  };
+
+  const sendFeedback = async (message: ChatMessage, rating: "THUMBS_UP" | "THUMBS_DOWN") => {
+    if (!flowId || !message.chatMessageId) return;
+    setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, feedback: rating } : item)));
+    const response = await fetch("/api/v1/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chatflowid: flowId, chatId, messageId: message.chatMessageId, rating }),
+    }).catch(() => null);
+    if (!response?.ok) {
+      setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, feedback: message.feedback } : item)));
+      setWorkspaceError("Feedback could not be saved.");
+    }
+  };
 
   const handleChatKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey) {
@@ -649,7 +682,7 @@ export function AgentBuilder() {
             <Sparkles aria-hidden="true" className="size-4" />
           </div>
           <div className="whitespace-nowrap text-[17px] font-extrabold tracking-tight text-foreground max-[720px]:text-[15px]">
-            agent<span className="text-primary">studio</span>
+            agent<span className="text-primary">creator</span>
           </div>
           <div className="mx-1 h-7 w-px shrink-0 bg-border max-[1000px]:hidden" />
         <div className="flex items-center gap-2 whitespace-nowrap text-xs font-medium text-muted-foreground max-[1000px]:hidden">
@@ -695,8 +728,8 @@ export function AgentBuilder() {
             <Play aria-hidden="true" />
             <span className="hidden sm:inline">Test flow</span>
           </Button>
-          <Button aria-label="More actions" className="max-[720px]:hidden" size="icon" title="More actions" type="button" variant="ghost">
-            <MoreHorizontal aria-hidden="true" />
+          <Button aria-label="Configuration" className="max-[720px]:hidden" onClick={() => void openConfiguration()} size="icon" title="Configuration: API key, domains, rate limit, overrides and API code" type="button" variant="ghost">
+            <SlidersHorizontal aria-hidden="true" />
           </Button>
           <ThemeToggle />
         </div>
@@ -989,12 +1022,11 @@ export function AgentBuilder() {
                     </p>
                     <p className="mb-2 text-left text-[10px] font-semibold tracking-[0.12em] text-muted-foreground">TRY ASKING</p>
                     <div className="grid gap-2">
-                      <Button className="h-auto justify-between whitespace-normal px-3 py-2.5 text-left text-xs" onClick={() => setDraft("How can I get started?")} type="button" variant="outline">
-                        How can I get started? <ArrowRight aria-hidden="true" />
-                      </Button>
-                      <Button className="h-auto justify-between whitespace-normal px-3 py-2.5 text-left text-xs" onClick={() => setDraft("I need help with an order")} type="button" variant="outline">
-                        I need help with an order <ArrowRight aria-hidden="true" />
-                      </Button>
+                      {(flowConfig.starterPrompts.length ? flowConfig.starterPrompts : ["How can I get started?", "I need help with an order"]).map((prompt) => (
+                        <Button className="h-auto justify-between whitespace-normal px-3 py-2.5 text-left text-xs" key={prompt} onClick={() => setDraft(prompt)} type="button" variant="outline">
+                          {prompt} <ArrowRight aria-hidden="true" />
+                        </Button>
+                      ))}
                     </div>
                   </div>
                 ) : (
@@ -1022,6 +1054,12 @@ export function AgentBuilder() {
                         )}>
                           {message.text || (chatBusy && message.role === "assistant" ? <LoaderCircle aria-label="Agent is responding" className="size-4 animate-spin text-primary" /> : "")}
                         </div>
+                        {message.role === "assistant" && flowConfig.chatFeedback && message.chatMessageId && !message.outcome && (
+                          <div className="flex gap-1">
+                            <Button aria-label="Helpful" aria-pressed={message.feedback === "THUMBS_UP"} className={cn(message.feedback === "THUMBS_UP" && "text-emerald-600")} onClick={() => void sendFeedback(message, "THUMBS_UP")} size="icon-xs" type="button" variant="ghost"><ThumbsUp aria-hidden="true" /></Button>
+                            <Button aria-label="Not helpful" aria-pressed={message.feedback === "THUMBS_DOWN"} className={cn(message.feedback === "THUMBS_DOWN" && "text-destructive")} onClick={() => void sendFeedback(message, "THUMBS_DOWN")} size="icon-xs" type="button" variant="ghost"><ThumbsDown aria-hidden="true" /></Button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))
@@ -1162,6 +1200,18 @@ export function AgentBuilder() {
         </div>
       </footer>
 
+      {flowId && (
+        <FlowConfigDialog
+          flowId={flowId}
+          flowName={flowName}
+          nodes={nodes.map((node) => ({ id: node.id, label: node.data.label, nodeType: node.data.nodeType }))}
+          onOpenChange={setConfigOpen}
+          onSaved={setFlowConfig}
+          open={configOpen}
+          stateKeys={stateKeys}
+          variables={workspaceVariables.map((variable) => variable.name)}
+        />
+      )}
       <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} onAuthenticated={(email) => {
         setUser({ email });
         setAuthOpen(false);

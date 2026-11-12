@@ -2,7 +2,9 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { flowConfigSchema, readFlowConfig, type FlowConfig } from "@/lib/agentflow/flow-config";
 import { FlowDefinitionSchema, type FlowRecord } from "@/lib/agentflow/types";
+import { apiKeyExists } from "@/lib/server/api-keys";
 import { AppError } from "@/lib/server/errors";
 import { getDatabase } from "@/lib/server/mongo";
 
@@ -19,6 +21,7 @@ async function flowCollection() {
   flowIndexes ??= Promise.all([
     collection.createIndex({ workspaceId: 1, updatedAt: -1 }),
     collection.createIndex({ id: 1, workspaceId: 1 }, { unique: true }),
+    collection.createIndex({ id: 1 }),
   ]).then(() => undefined);
   await flowIndexes;
   return collection;
@@ -69,4 +72,27 @@ export async function updateFlow(
 export async function deleteFlow(workspaceId: string, flowId: string): Promise<void> {
   const result = await (await flowCollection()).deleteOne({ workspaceId, id: flowId });
   if (result.deletedCount === 0) throw new AppError("Flow not found", 404);
+}
+
+/** Looks a flow up by ID alone, for callers authenticated by API key or calling a public flow. */
+export async function getFlowById(flowId: string): Promise<FlowRecord | null> {
+  return (await flowCollection()).findOne({ id: flowId });
+}
+
+export async function getFlowConfig(workspaceId: string, flowId: string): Promise<FlowConfig> {
+  const flow = await getFlow(workspaceId, flowId);
+  if (!flow) throw new AppError("Flow not found", 404);
+  return readFlowConfig(flow.config);
+}
+
+export async function updateFlowConfig(workspaceId: string, flowId: string, input: unknown): Promise<FlowConfig> {
+  const config = flowConfigSchema.parse(input);
+  if (config.apiKeyId && !await apiKeyExists(workspaceId, config.apiKeyId)) throw new AppError("The selected API key no longer exists", 400);
+  const result = await (await flowCollection()).findOneAndUpdate(
+    { workspaceId, id: flowId },
+    { $set: { config, updatedAt: new Date() } },
+    { returnDocument: "after" },
+  );
+  if (!result) throw new AppError("Flow not found", 404);
+  return readFlowConfig(result.config);
 }

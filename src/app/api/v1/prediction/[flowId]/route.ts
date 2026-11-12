@@ -5,10 +5,11 @@ import { addChatMessage, loadSessionHistory } from "@/lib/server/chat-messages";
 import { retrieveStoreChunks } from "@/lib/server/document-stores";
 import { AppError, errorJson, errorResponse } from "@/lib/server/errors";
 import { checkpointExecution, finishExecution, startExecution } from "@/lib/server/executions";
+import { applyOverrides } from "@/lib/agentflow/flow-config";
+import { authorizeFlowRequest, FlowAccessError, preflightResponse, withHeaders } from "@/lib/server/flow-access";
 import { getFlow } from "@/lib/server/flows";
 import { prepareFlowRunResources } from "@/lib/server/flow-run-resources";
 import { executeHttpNode } from "@/lib/server/http-node";
-import { getSession } from "@/lib/server/session";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -21,11 +22,14 @@ const requestSchema = z.object({
   question: z.string().trim().min(1).max(20_000),
   streaming: z.boolean().optional().default(false),
   chatId: z.string().max(160).optional(),
+  // sessionId is always accepted; vars, startState and node parameters only when the flow owner allows them.
   overrideConfig: z
     .object({
       sessionId: z.string().max(160).optional(),
       startState: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      vars: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
     })
+    .catchall(z.unknown())
     .optional(),
   history: z
     .array(
@@ -51,7 +55,7 @@ function statusFromError(error: unknown): NodeStatus {
   return "ERROR";
 }
 
-function eventStream(run: (emit: (event: string, data: unknown) => void) => Promise<void>): Response {
+function eventStream(run: (emit: (event: string, data: unknown) => void) => Promise<void>, extraHeaders: Record<string, string> = {}): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -78,6 +82,7 @@ function eventStream(run: (emit: (event: string, data: unknown) => void) => Prom
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
+      ...extraHeaders,
     },
   });
 }
@@ -89,7 +94,16 @@ function normalizeHistory(history: NonNullable<z.infer<typeof requestSchema>["hi
   }));
 }
 
+export async function OPTIONS(request: Request, { params }: RouteContext) {
+  try {
+    return await preflightResponse(request, (await params).flowId);
+  } catch {
+    return new Response(null, { status: 403 });
+  }
+}
+
 export async function POST(request: Request, { params }: RouteContext) {
+  let corsHeaders: Record<string, string> = {};
   try {
     const { flowId } = await params;
     const declaredLength = Number(request.headers.get("content-length") || 0);
@@ -102,20 +116,26 @@ export async function POST(request: Request, { params }: RouteContext) {
     } catch {
       return errorJson(400, "Request body must be valid JSON");
     }
+    const access = await authorizeFlowRequest(request, flowId, { rateLimit: true });
+    corsHeaders = access.corsHeaders;
     const input = requestSchema.parse(body);
+    const { flow, workspaceId } = access;
+    const session = { workspaceId };
 
-    const session = await getSession();
-    if (!session) return errorJson(401, "Authentication required");
-    const flow = await getFlow(session.workspaceId, flowId);
-    if (!flow) return errorJson(404, "Flow not found");
-
-    const { credentials, vars, toolActions } = await prepareFlowRunResources(session.workspaceId, flow.flowData);
+    // The owner's own session may override anything; outside callers only what the owner allowed.
+    const overrides = applyOverrides(flow.flowData, input.overrideConfig, access.config, access.internal);
+    const flowData = overrides.flowData;
+    const resources = await prepareFlowRunResources(session.workspaceId, flowData);
+    const { credentials, toolActions } = resources;
+    // Overridden variables must already exist in the workspace (PRD 8.2).
+    const vars = { ...resources.vars };
+    for (const [name, value] of Object.entries(overrides.vars)) {
+      if (Object.hasOwn(resources.vars, name)) vars[name] = value;
+    }
 
     const chatId = input.chatId || randomUUID();
     const sessionId = input.overrideConfig?.sessionId || chatId;
-    const startState = Object.fromEntries(
-      Object.entries(input.overrideConfig?.startState ?? {}).map(([key, value]) => [key, String(value)]),
-    );
+    const startState = overrides.startState;
 
     // Callers that manage memory themselves send history; otherwise use the stored session.
     const history = input.history?.length
@@ -123,7 +143,7 @@ export async function POST(request: Request, { params }: RouteContext) {
       : await loadSessionHistory(session.workspaceId, flowId, sessionId);
 
     const execution = await startExecution({ workspaceId: session.workspaceId, agentflowId: flowId, sessionId, chatId });
-    const base = { workspaceId: session.workspaceId, chatflowid: flowId, chatId, sessionId, chatType: "INTERNAL" as const };
+    const base = { workspaceId: session.workspaceId, chatflowid: flowId, chatId, sessionId, chatType: access.internal ? "INTERNAL" as const : "EXTERNAL" as const };
     await addChatMessage({ ...base, role: "userMessage", content: input.question, executionId: execution.id });
 
     const runNested = async (targetId: string, question: string, ancestry: string[]): Promise<string> => {
@@ -151,7 +171,7 @@ export async function POST(request: Request, { params }: RouteContext) {
     const run = (callbacks: { onToken?: (token: string) => void; onEvent?: (event: AgentflowEvent) => void }) =>
       runAgentflow({
         flowId,
-        flowData: flow.flowData,
+        flowData,
         question: input.question,
         chatId,
         sessionId,
@@ -182,6 +202,10 @@ export async function POST(request: Request, { params }: RouteContext) {
           });
           const answer = await saveAnswer(result.text, result.executed);
           emit("metadata", { chatId, chatMessageId: answer.id, sessionId, question: input.question, executionId: execution.id });
+          const sourceDocuments = result.executed.flatMap((event) => event.sources ?? []);
+          if (sourceDocuments.length) emit("sourceDocuments", sourceDocuments);
+          const usedTools = result.executed.flatMap((event) => event.usedTools ?? []);
+          if (usedTools.length) emit("usedTools", usedTools);
           emit("agentFlowExecutedData", result.executed);
           emit("end", { text: result.text, chatId, sessionId, executionId: execution.id });
         } catch (error) {
@@ -190,7 +214,7 @@ export async function POST(request: Request, { params }: RouteContext) {
           emit(status === "STOPPED" ? "abort" : "error", { message: safeErrorMessage(error), status });
           emit("end", { chatId, sessionId, executionId: execution.id });
         }
-      });
+      }, corsHeaders);
     }
 
     try {
@@ -205,12 +229,15 @@ export async function POST(request: Request, { params }: RouteContext) {
         memoryType: "Buffer Window",
         executionId: execution.id,
         agentFlowExecutedData: result.executed,
-      });
+        sourceDocuments: result.executed.flatMap((event) => event.sources ?? []),
+        usedTools: result.executed.flatMap((event) => event.usedTools ?? []),
+      }, { headers: corsHeaders });
     } catch (error) {
       await finishExecution(session.workspaceId, execution.id, statusFromError(error)).catch(() => undefined);
       throw error;
     }
   } catch (error) {
-    return errorResponse(error);
+    if (error instanceof FlowAccessError) return withHeaders(errorResponse(error), error.headers);
+    return withHeaders(errorResponse(error), corsHeaders);
   }
 }

@@ -38,6 +38,8 @@ export type FlowRecord = {
   workspaceId: string;
   name: string;
   flowData: FlowDefinition;
+  /** Deployment settings; see src/lib/agentflow/flow-config.ts. */
+  config?: Record<string, unknown>;
   createdAt: Date;
   updatedAt: Date;
 };
