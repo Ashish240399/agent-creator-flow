@@ -9,16 +9,19 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import type { CanvasNode } from "@/components/flow-nodes";
-import { mcpActionName } from "@/lib/agentflow/tool-names";
+import { CREDENTIAL_TYPES, HTTP_CREDENTIAL_PROVIDERS, MODEL_CATALOG, MODEL_PROVIDERS, modelProviderOf, type CredentialProvider } from "@/lib/agentflow/credential-types";
+import { BUILT_IN_TOOLS, mcpActionName } from "@/lib/agentflow/tool-names";
 import {
   CONDITION_OPERATIONS,
   conditionRules,
+  ITERATION_VARIABLES,
   OPERATION_LABELS,
   UNARY_OPERATIONS,
   VARIABLE_SUGGESTIONS,
   type ConditionRule,
   type ConditionValueType,
   type KeyValue,
+  type StructuredField,
 } from "@/lib/agentflow/nodes";
 
 export type EdgeHandleRemap = (handle: string) => string | null;
@@ -30,6 +33,8 @@ type NodeSettingsProps = {
   tools: { id: string; name: string; kind: "customHttp" | "mcp"; selectedTools?: string[] }[];
   flows: { id: string; name: string }[];
   workspaceVariables: string[];
+  /** True for nodes inside an Iteration, which can read {{ $iteration }}. */
+  insideIteration?: boolean;
   /** Flow state keys declared on the Start node. */
   stateKeys: string[];
   /** Upstream nodes the user can reference with {{ nodeId.output }}. */
@@ -59,14 +64,17 @@ function VariableChips({
   upstream,
   stateKeys,
   workspaceVariables,
+  insideIteration,
 }: {
   onInsert: (token: string) => void;
   upstream: { id: string; label: string }[];
   stateKeys: string[];
   workspaceVariables: string[];
+  insideIteration?: boolean;
 }) {
   const chips = [
     ...VARIABLE_SUGGESTIONS.map((item) => ({ token: item.token, title: item.description })),
+    ...(insideIteration ? ITERATION_VARIABLES.map((item) => ({ token: item.token, title: item.description })) : []),
     ...workspaceVariables.map((name) => ({ token: `{{ $vars.${name} }}`, title: `Workspace variable: ${name}` })),
     ...stateKeys.map((key) => ({ token: `{{ $flow.state.${key} }}`, title: `Flow state: ${key}` })),
     ...upstream.map((node) => ({ token: `{{ ${node.id}.output }}`, title: `Output of ${node.label}` })),
@@ -99,6 +107,8 @@ function KeyValueEditor({
   keyOptions,
   valuePlaceholder,
   addLabel,
+  keyPlaceholder = "key",
+  looseKeys = false,
 }: {
   idPrefix: string;
   items: KeyValue[];
@@ -106,6 +116,9 @@ function KeyValueEditor({
   keyOptions?: string[];
   valuePlaceholder: string;
   addLabel: string;
+  keyPlaceholder?: string;
+  /** Allow hyphens and dots in keys, for query parameters and form fields. */
+  looseKeys?: boolean;
 }) {
   const update = (index: number, patch: Partial<KeyValue>) => onChange(items.map((item, i) => (i === index ? { ...item, ...patch } : item)));
   const canAdd = !keyOptions || keyOptions.length > 0;
@@ -125,7 +138,7 @@ function KeyValueEditor({
               </SelectContent>
             </Select>
           ) : (
-            <Input aria-label="Key" className="h-8 w-28 shrink-0 font-mono text-xs" maxLength={60} onChange={(event) => update(index, { key: event.target.value.replace(/[^\w]/g, "") })} placeholder="key" value={item.key} />
+            <Input aria-label="Key" className="h-8 w-28 shrink-0 font-mono text-xs" maxLength={60} onChange={(event) => update(index, { key: event.target.value.replace(looseKeys ? /[^\w.\-[\]]/g : /[^\w]/g, "") })} placeholder={keyPlaceholder} value={item.key} />
           )}
           <Input aria-label="Value" className="h-8 min-w-0 flex-1 text-xs" maxLength={2000} onChange={(event) => update(index, { value: event.target.value })} placeholder={valuePlaceholder} value={item.value} />
           <Button aria-label="Remove" onClick={() => onChange(items.filter((_, i) => i !== index))} size="icon-sm" type="button" variant="ghost">
@@ -257,12 +270,91 @@ function ConditionEditor({ config, onConfigChange, onRemapSourceHandles }: Pick<
   );
 }
 
-export function NodeSettings({ node, credentials, documentStores, tools, flows, workspaceVariables, stateKeys, upstream, onConfigChange, onRemapSourceHandles }: NodeSettingsProps) {
+function ModelFields({ idPrefix, config, credentials, onConfigChange }: { idPrefix: string; config: Record<string, unknown>; credentials: NodeSettingsProps["credentials"]; onConfigChange: NodeSettingsProps["onConfigChange"] }) {
+  const provider = modelProviderOf(config);
+  const catalog = MODEL_CATALOG[provider];
+  const model = typeof config.model === "string" ? config.model : catalog[0]?.value ?? "";
+  const known = catalog.some((item) => item.value === model);
+  const envKey = MODEL_PROVIDERS.find((item) => item.id === provider)?.envKey;
+  return (
+    <>
+      <Field id={`${idPrefix}-provider`} label="Model provider">
+        <Select onValueChange={(value) => { const next = String(value ?? "openai") as keyof typeof MODEL_CATALOG; onConfigChange("provider", next); onConfigChange("model", MODEL_CATALOG[next][0]?.value ?? ""); onConfigChange("credentialId", undefined); }} value={provider}>
+          <SelectTrigger className="w-full" id={`${idPrefix}-provider`}><SelectValue /></SelectTrigger>
+          <SelectContent>{MODEL_PROVIDERS.map((item) => <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>)}</SelectContent>
+        </Select>
+      </Field>
+      <Field hint="Pick a suggested model or type any model name the provider offers." id={`${idPrefix}-model`} label="Model">
+        <Select onValueChange={(value) => onConfigChange("model", value === "__custom" ? "" : String(value ?? ""))} value={known ? model : "__custom"}>
+          <SelectTrigger className="w-full" id={`${idPrefix}-model`}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {catalog.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
+            <SelectItem value="__custom">Other model name…</SelectItem>
+          </SelectContent>
+        </Select>
+        {!known && <Input aria-label="Model name" className="font-mono text-xs" maxLength={120} onChange={(event) => onConfigChange("model", event.target.value.trim())} placeholder="model-name" value={model} />}
+      </Field>
+      <Field hint={envKey ? `Server default uses ${envKey}. Workspace credentials are encrypted at rest.` : "This provider needs a workspace credential."} id={`${idPrefix}-credential`} label="Credential">
+        <Select onValueChange={(value) => onConfigChange("credentialId", value === "__server" ? undefined : String(value ?? ""))} value={typeof config.credentialId === "string" && config.credentialId ? config.credentialId : "__server"}>
+          <SelectTrigger className="w-full" id={`${idPrefix}-credential`}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__server">{envKey ? "Server default" : "Choose a credential"}</SelectItem>
+            {credentials.filter((credential) => credential.provider === provider).map((credential) => <SelectItem key={credential.id} value={credential.id}>{credential.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </Field>
+      {provider === "openai" ? (
+        <Field id={`${idPrefix}-reasoning`} label="Reasoning effort">
+          <Select onValueChange={(value) => onConfigChange("reasoningEffort", String(value ?? ""))} value={typeof config.reasoningEffort === "string" ? config.reasoningEffort : "low"}>
+            <SelectTrigger className="w-full" id={`${idPrefix}-reasoning`}><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="low">Low · faster</SelectItem>
+              <SelectItem value="medium">Medium · balanced</SelectItem>
+              <SelectItem value="high">High · more thorough</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+      ) : (
+        <Field hint="Leave blank for the provider default." id={`${idPrefix}-temperature`} label="Temperature">
+          <Input id={`${idPrefix}-temperature`} max={2} min={0} onChange={(event) => onConfigChange("temperature", event.target.value === "" ? undefined : Number(event.target.value))} step={0.1} type="number" value={typeof config.temperature === "number" ? config.temperature : ""} />
+        </Field>
+      )}
+    </>
+  );
+}
+
+function StructuredOutputEditor({ config, onConfigChange }: Pick<NodeSettingsProps, "onConfigChange"> & { config: Record<string, unknown> }) {
+  const fields: StructuredField[] = Array.isArray(config.structuredOutput) ? config.structuredOutput as StructuredField[] : [];
+  const update = (index: number, patch: Partial<StructuredField>) => onConfigChange("structuredOutput", fields.map((field, i) => (i === index ? { ...field, ...patch } : field)));
+  return (
+    <div className="grid gap-2 px-4 pb-4">
+      {fields.map((field, index) => (
+        <div className="grid gap-1.5 rounded-lg border bg-muted/20 p-2" key={index}>
+          <div className="flex gap-1.5">
+            <Input aria-label={`Field ${index + 1} key`} className="h-8 font-mono text-xs" maxLength={60} onChange={(event) => update(index, { key: event.target.value.replace(/[^\w]/g, "") })} placeholder="key" value={field.key} />
+            <Select onValueChange={(value) => update(index, { type: value as StructuredField["type"] })} value={field.type}>
+              <SelectTrigger aria-label={`Field ${index + 1} type`} className="h-8 w-28 shrink-0 text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>{["string", "number", "boolean", "enum", "array", "object"].map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}</SelectContent>
+            </Select>
+            <Button aria-label={`Remove field ${index + 1}`} onClick={() => onConfigChange("structuredOutput", fields.filter((_, i) => i !== index))} size="icon-sm" type="button" variant="ghost"><Trash2 aria-hidden="true" /></Button>
+          </div>
+          {field.type === "enum" && <Input aria-label={`Field ${index + 1} values`} className="h-8 text-xs" onChange={(event) => update(index, { enumValues: event.target.value })} placeholder="Comma-separated values" value={field.enumValues ?? ""} />}
+          <Input aria-label={`Field ${index + 1} description`} className="h-8 text-xs" maxLength={500} onChange={(event) => update(index, { description: event.target.value })} placeholder="Description for the model" value={field.description ?? ""} />
+        </div>
+      ))}
+      <Button className="h-8 justify-start border-dashed text-xs" onClick={() => onConfigChange("structuredOutput", [...fields, { key: "", type: "string", description: "" }])} type="button" variant="outline"><Plus aria-hidden="true" />Add output field</Button>
+      <p className="text-[11px] leading-relaxed text-muted-foreground">With fields set, the node returns a JSON object. Later nodes read one field with <code className="font-mono">{"{{ nodeId.output.key }}"}</code>.</p>
+    </div>
+  );
+}
+
+export function NodeSettings({ node, credentials, documentStores, tools, flows, workspaceVariables, insideIteration, stateKeys, upstream, onConfigChange, onRemapSourceHandles }: NodeSettingsProps) {
   const { nodeType, config } = node.data;
   const text = (key: string, fallback = "") => (typeof config[key] === "string" ? (config[key] as string) : fallback);
   const chips = (key: string) => (
-    <VariableChips onInsert={(token) => onConfigChange(key, appendToken(text(key), token))} stateKeys={stateKeys} upstream={upstream} workspaceVariables={workspaceVariables} />
+    <VariableChips insideIteration={insideIteration} onInsert={(token) => onConfigChange(key, appendToken(text(key), token))} stateKeys={stateKeys} upstream={upstream} workspaceVariables={workspaceVariables} />
   );
+  const number = (key: string, fallback: number) => (typeof config[key] === "number" ? (config[key] as number) : fallback);
   const selectedStores = Array.isArray(config.storeIds) ? config.storeIds.filter((id): id is string => typeof id === "string") : [];
   const selectedTools = Array.isArray(config.toolIds) ? config.toolIds.filter((id): id is string => typeof id === "string") : [];
   const storePicker = (
@@ -312,68 +404,47 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
     const memoryOn = config.memory !== false;
     return (
       <>
-        <Field id="node-model" label="Model">
-          <Select onValueChange={(value) => onConfigChange("model", String(value ?? ""))} value={text("model", "gpt-6-luna")}>
-            <SelectTrigger className="w-full" id="node-model"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="gpt-6-luna">GPT-6 Luna</SelectItem>
-              <SelectItem value="gpt-6.1-terra">GPT-6.1 Terra</SelectItem>
-              <SelectItem value="gpt-6.1-sol">GPT-6.1 Sol</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field hint="Workspace credentials are encrypted at rest. Leave this on the server default to use OPENAI_API_KEY." id="node-credential" label="OpenAI credential">
-          <Select
-            onValueChange={(value) => onConfigChange("credentialId", value === "__server" ? undefined : String(value ?? ""))}
-            value={text("credentialId", "__server") || "__server"}
-          >
-            <SelectTrigger className="w-full" id="node-credential"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__server">Server default</SelectItem>
-              {credentials.filter((credential) => credential.provider === "openai").map((credential) => (
-                <SelectItem key={credential.id} value={credential.id}>{credential.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
+        <ModelFields config={config} credentials={credentials} idPrefix="node" onConfigChange={onConfigChange} />
         <Field hint={chips("systemPrompt")} id="node-system-prompt" label="System instructions">
           <Textarea className="min-h-32 resize-y" id="node-system-prompt" maxLength={12_000} onChange={(event) => onConfigChange("systemPrompt", event.target.value)} placeholder="Tell the agent what it should do…" rows={6} value={text("systemPrompt")} />
         </Field>
         <Field hint={chips("inputMessage")} id="node-input" label="Input message">
           <Textarea className="min-h-16 resize-y font-mono text-xs" id="node-input" maxLength={4000} onChange={(event) => onConfigChange("inputMessage", event.target.value)} placeholder="{{ input }}" rows={2} value={text("inputMessage")} />
         </Field>
-        <Field id="node-reasoning" label="Reasoning effort">
-          <Select onValueChange={(value) => onConfigChange("reasoningEffort", String(value ?? ""))} value={text("reasoningEffort", "low")}>
-            <SelectTrigger className="w-full" id="node-reasoning"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="low">Low · faster</SelectItem>
-              <SelectItem value="medium">Medium · balanced</SelectItem>
-              <SelectItem value="high">High · more thorough</SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
         <Field id="node-max-tokens" label="Max output tokens">
-          <Input id="node-max-tokens" max={4096} min={1} onChange={(event) => onConfigChange("maxTokens", Number(event.target.value))} type="number" value={Number(config.maxTokens ?? 1200)} />
+          <Input id="node-max-tokens" max={8192} min={1} onChange={(event) => onConfigChange("maxTokens", Number(event.target.value))} type="number" value={Number(config.maxTokens ?? 1200)} />
         </Field>
+
+        {nodeType === "llm" && <><SectionTitle>JSON STRUCTURED OUTPUT</SectionTitle><StructuredOutputEditor config={config} onConfigChange={onConfigChange} /></>}
 
         {nodeType === "agent" && <>
           <SectionTitle>KNOWLEDGE</SectionTitle>{storePicker}
+          {selectedStores.length > 0 && <>
+            <Field hint="Context adds the best passages to every request. Search tool lets the agent decide when to look things up." id="agent-knowledge-mode" label="How the agent uses documents">
+              <Select onValueChange={(value) => onConfigChange("knowledgeMode", String(value ?? "context"))} value={text("knowledgeMode", "context")}>
+                <SelectTrigger className="w-full" id="agent-knowledge-mode"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="context">Add passages as context</SelectItem><SelectItem value="tool">Search tool the agent calls</SelectItem></SelectContent>
+              </Select>
+            </Field>
+            {text("knowledgeMode") === "tool" && <Field id="agent-knowledge-description" label="Tool description"><Textarea className="min-h-16 text-xs" id="agent-knowledge-description" maxLength={1000} onChange={(event) => onConfigChange("knowledgeDescription", event.target.value)} placeholder="Search the product manuals for setup and troubleshooting steps." value={text("knowledgeDescription")} /></Field>}
+            <Field id="agent-top-k" label="Passages per search"><Input id="agent-top-k" max={10} min={1} onChange={(event) => onConfigChange("topK", Number(event.target.value))} type="number" value={number("topK", 5)} /></Field>
+            <div className="flex items-center justify-between gap-3 px-4 pb-4"><Label htmlFor="agent-return-sources">Return source documents</Label><Switch checked={config.returnSources !== false} id="agent-return-sources" onCheckedChange={(checked) => onConfigChange("returnSources", checked)} /></div>
+          </>}
           <SectionTitle>TOOLS</SectionTitle>
           <div className="grid gap-2 px-4 pb-4">
-            <label className="flex cursor-pointer items-center gap-2 rounded-md border p-2 text-xs">
-              <input checked={selectedTools.includes("__calculator")} onChange={(event) => onConfigChange("toolIds", event.target.checked ? [...selectedTools, "__calculator"] : selectedTools.filter((id) => id !== "__calculator"))} type="checkbox" />
-              <span>Calculator</span><span className="ml-auto text-muted-foreground">Built in</span>
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 rounded-md border p-2 text-xs">
-              <input checked={selectedTools.includes("__brave_search")} onChange={(event) => onConfigChange("toolIds", event.target.checked ? [...selectedTools, "__brave_search"] : selectedTools.filter((id) => id !== "__brave_search"))} type="checkbox" />
-              <span>Web search</span><span className="ml-auto text-muted-foreground">Brave API</span>
-            </label>
+            {BUILT_IN_TOOLS.map((builtIn) => (
+              <label className="flex cursor-pointer items-center gap-2 rounded-md border p-2 text-xs" key={builtIn.id}>
+                <input checked={selectedTools.includes(builtIn.id)} onChange={(event) => onConfigChange("toolIds", event.target.checked ? [...selectedTools, builtIn.id] : selectedTools.filter((id) => id !== builtIn.id))} type="checkbox" />
+                <span>{builtIn.label}</span><span className="ml-auto text-muted-foreground">{builtIn.detail}</span>
+              </label>
+            ))}
             {tools.map((tool) => <label className="flex cursor-pointer items-center gap-2 rounded-md border p-2 text-xs" key={tool.id}>
               <input checked={selectedTools.includes(tool.id)} onChange={(event) => onConfigChange("toolIds", event.target.checked ? [...selectedTools, tool.id] : selectedTools.filter((id) => id !== tool.id))} type="checkbox" />
               <span>{tool.name}</span><span className="ml-auto text-muted-foreground">{tool.kind === "mcp" ? "MCP" : "Custom HTTP"}</span>
             </label>)}
             {!tools.length && <p className="text-xs text-muted-foreground">Create custom or MCP tools in the Tools page.</p>}
           </div>
+          <Field hint="Each round is one model call that may run tools." id="agent-max-iterations" label="Maximum tool rounds"><Input id="agent-max-iterations" max={12} min={1} onChange={(event) => onConfigChange("maxIterations", Number(event.target.value))} type="number" value={number("maxIterations", 6)} /></Field>
         </>}
 
         <SectionTitle>MEMORY</SectionTitle>
@@ -385,6 +456,14 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
           <Switch checked={memoryOn} id="node-memory" onCheckedChange={(checked) => onConfigChange("memory", checked)} />
         </div>
         {memoryOn && (
+          <Field id="node-memory-type" label="Memory type">
+            <Select onValueChange={(value) => onConfigChange("memoryType", String(value ?? "windowSize"))} value={text("memoryType", "windowSize")}>
+              <SelectTrigger className="w-full" id="node-memory-type"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="allMessages">All messages</SelectItem><SelectItem value="windowSize">Window of recent turns</SelectItem></SelectContent>
+            </Select>
+          </Field>
+        )}
+        {memoryOn && text("memoryType", "windowSize") === "windowSize" && (
           <Field hint="How many recent user and assistant turns to include." id="node-memory-window" label="Window size">
             <Input id="node-memory-window" max={50} min={1} onChange={(event) => onConfigChange("memoryWindow", Number(event.target.value))} type="number" value={Number(config.memoryWindow ?? 20)} />
           </Field>
@@ -400,36 +479,93 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
       <Field hint={chips("query")} id="retriever-query" label="Retriever query">
         <Input id="retriever-query" onChange={(event) => onConfigChange("query", event.target.value)} placeholder="{{ input }}" value={text("query", "{{ input }}")} />
       </Field>
+      <Field id="retriever-top-k" label="Number of chunks"><Input id="retriever-top-k" max={10} min={1} onChange={(event) => onConfigChange("topK", Number(event.target.value))} type="number" value={number("topK", 5)} /></Field>
+      <Field hint="Text with metadata returns a JSON array of { pageContent, metadata }." id="retriever-format" label="Output format">
+        <Select onValueChange={(value) => onConfigChange("outputFormat", String(value ?? "text"))} value={text("outputFormat", "text")}>
+          <SelectTrigger className="w-full" id="retriever-format"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="text">Text</SelectItem><SelectItem value="textWithMetadata">Text with metadata</SelectItem></SelectContent>
+        </Select>
+      </Field>
       <UpdateFlowState config={config} onConfigChange={onConfigChange} stateKeys={stateKeys} />
     </>;
   }
 
   if (nodeType === "tool") {
     const chosen = tools.find((tool) => tool.id === text("toolId"));
-    const actions = chosen?.kind === "mcp" ? chosen.selectedTools?.map((name) => ({ label: name, value: mcpActionName(chosen.name, name) })) ?? [] : chosen ? [{ label: chosen.name, value: chosen.name }] : text("toolId") === "__calculator" ? [{ label: "Calculator", value: "calculator" }] : text("toolId") === "__brave_search" ? [{ label: "Web search", value: "web_search" }] : [];
+    const actions = chosen?.kind === "mcp" ? chosen.selectedTools?.map((name) => ({ label: name, value: mcpActionName(chosen.name, name) })) ?? [] : chosen ? [{ label: chosen.name, value: chosen.name }] : BUILT_IN_TOOLS.filter((item) => item.id === text("toolId")).map((item) => ({ label: item.label, value: item.action }));
+    const mapped = rawKeyValues(config.argumentList);
     return <>
       <Field id="tool-select" label="Tool">
         <Select onValueChange={(value) => { onConfigChange("toolId", String(value ?? "")); onConfigChange("actionName", ""); }} value={text("toolId") || null}>
           <SelectTrigger id="tool-select"><SelectValue placeholder="Select a tool" /></SelectTrigger>
-          <SelectContent><SelectItem value="__calculator">Calculator</SelectItem><SelectItem value="__brave_search">Web search</SelectItem>{tools.map((tool) => <SelectItem key={tool.id} value={tool.id}>{tool.name}</SelectItem>)}</SelectContent>
+          <SelectContent>{BUILT_IN_TOOLS.map((item) => <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>)}{tools.map((tool) => <SelectItem key={tool.id} value={tool.id}>{tool.name}</SelectItem>)}</SelectContent>
         </Select>
       </Field>
       {chosen?.kind === "mcp" && <Field id="tool-action" label="MCP action"><Select onValueChange={(value) => onConfigChange("actionName", String(value ?? ""))} value={text("actionName") || null}><SelectTrigger id="tool-action"><SelectValue placeholder="Select an action" /></SelectTrigger><SelectContent>{actions.map((action) => <SelectItem key={action.value} value={action.value}>{action.label}</SelectItem>)}</SelectContent></Select></Field>}
-      <Field hint={<>JSON object. Variable tokens such as <code>{"{{ input }}"}</code> are resolved before the call.</>} id="tool-arguments" label="Arguments">
+      <SectionTitle>INPUT ARGUMENTS</SectionTitle>
+      <div className="grid gap-2 px-4 pb-4">
+        <KeyValueEditor addLabel="Map an argument" idPrefix="tool-args" items={mapped} keyPlaceholder="parameter" onChange={(items) => onConfigChange("argumentList", items)} valuePlaceholder="Text or {{ variable }}" />
+        {chips("arguments")}
+        <p className="text-[11px] leading-relaxed text-muted-foreground">Map each parameter to static text or a variable. Values are sent as text.</p>
+      </div>
+      {!mapped.length && <Field hint={<>Use a JSON object when an argument needs a number, boolean or nested value. Variable tokens such as <code>{"{{ input }}"}</code> are resolved before the call.</>} id="tool-arguments" label="Arguments as JSON">
         <Textarea className="min-h-24 font-mono text-xs" id="tool-arguments" onChange={(event) => onConfigChange("arguments", event.target.value)} value={text("arguments", "{}")} />
-      </Field>
+      </Field>}
       <UpdateFlowState config={config} onConfigChange={onConfigChange} stateKeys={stateKeys} />
     </>;
   }
 
   if (nodeType === "http") {
+    const method = text("method", "GET");
+    const bodyType = text("bodyType", "json");
+    const httpCredentials = credentials.filter((item) => (HTTP_CREDENTIAL_PROVIDERS as string[]).includes(item.provider));
     return <>
-      <Field id="http-method" label="Method"><Select onValueChange={(value) => onConfigChange("method", String(value ?? "GET"))} value={text("method", "GET")}><SelectTrigger id="http-method"><SelectValue /></SelectTrigger><SelectContent>{["GET", "POST", "PUT", "PATCH", "DELETE"].map((method) => <SelectItem key={method} value={method}>{method}</SelectItem>)}</SelectContent></Select></Field>
-      <Field hint="The host must be in OUTBOUND_ALLOWED_HOSTS on the server." id="http-url" label="HTTPS URL"><Input id="http-url" onChange={(event) => onConfigChange("url", event.target.value)} placeholder="https://api.example.com/path" value={text("url")} /></Field>
+      <Field id="http-credential" label="Credential">
+        <Select onValueChange={(value) => onConfigChange("credentialId", value === "__none" ? undefined : String(value ?? ""))} value={text("credentialId") || "__none"}>
+          <SelectTrigger className="w-full" id="http-credential"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="__none">No credential</SelectItem>{httpCredentials.map((item) => <SelectItem key={item.id} value={item.id}>{item.name} · {CREDENTIAL_TYPES[item.provider as CredentialProvider]?.label}</SelectItem>)}</SelectContent>
+        </Select>
+      </Field>
+      <Field id="http-method" label="Method"><Select onValueChange={(value) => onConfigChange("method", String(value ?? "GET"))} value={method}><SelectTrigger id="http-method"><SelectValue /></SelectTrigger><SelectContent>{["GET", "POST", "PUT", "PATCH", "DELETE"].map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></Field>
+      <Field hint={<>The host must be in OUTBOUND_ALLOWED_HOSTS on the server. {chips("url")}</>} id="http-url" label="HTTPS URL"><Input id="http-url" onChange={(event) => onConfigChange("url", event.target.value)} placeholder="https://api.example.com/path" value={text("url")} /></Field>
+      <SectionTitle>QUERY PARAMETERS</SectionTitle>
+      <div className="px-4 pb-4"><KeyValueEditor addLabel="Add a parameter" idPrefix="http-query" items={rawKeyValues(config.queryParams)} looseKeys onChange={(items) => onConfigChange("queryParams", items)} valuePlaceholder="Value or {{ variable }}" /></div>
       <Field hint={chips("headers")} id="http-headers" label="Headers JSON"><Textarea className="font-mono text-xs" id="http-headers" onChange={(event) => onConfigChange("headers", event.target.value)} value={text("headers", "{}")} /></Field>
-      <Field hint={chips("body")} id="http-body" label="Body"><Textarea className="font-mono text-xs" id="http-body" onChange={(event) => onConfigChange("body", event.target.value)} value={text("body")} /></Field>
+      {method !== "GET" && <>
+        <Field id="http-body-type" label="Body type">
+          <Select onValueChange={(value) => onConfigChange("bodyType", String(value ?? "json"))} value={bodyType}>
+            <SelectTrigger className="w-full" id="http-body-type"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="json">JSON</SelectItem><SelectItem value="raw">Raw text</SelectItem><SelectItem value="formData">Form data</SelectItem><SelectItem value="formUrlEncoded">x-www-form-urlencoded</SelectItem></SelectContent>
+          </Select>
+        </Field>
+        {bodyType === "formData" || bodyType === "formUrlEncoded"
+          ? <div className="px-4 pb-4"><KeyValueEditor addLabel="Add a form field" idPrefix="http-form" items={rawKeyValues(config.formBody)} looseKeys onChange={(items) => onConfigChange("formBody", items)} valuePlaceholder="Value or {{ variable }}" /></div>
+          : <Field hint={chips("body")} id="http-body" label="Body"><Textarea className="font-mono text-xs" id="http-body" onChange={(event) => onConfigChange("body", event.target.value)} value={text("body")} /></Field>}
+      </>}
+      <Field hint="JSON responses are compacted; base64 suits files and images." id="http-response-type" label="Response type">
+        <Select onValueChange={(value) => onConfigChange("responseType", String(value ?? "json"))} value={text("responseType", "json")}>
+          <SelectTrigger className="w-full" id="http-response-type"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="json">JSON</SelectItem><SelectItem value="text">Text</SelectItem><SelectItem value="base64">Base64 (binary)</SelectItem></SelectContent>
+        </Select>
+      </Field>
       <UpdateFlowState config={config} onConfigChange={onConfigChange} stateKeys={stateKeys} />
     </>;
+  }
+
+  if (nodeType === "iteration") {
+    return <>
+      <Field hint={<>Must resolve to a JSON array, at most 50 items. {chips("arrayInput")}</>} id="iteration-array" label="Array input">
+        <Textarea className="min-h-16 font-mono text-xs" id="iteration-array" onChange={(event) => onConfigChange("arrayInput", event.target.value)} placeholder="{{ $flow.state.items }}" value={text("arrayInput", "{{ input }}")} />
+      </Field>
+      <p className="px-4 pb-4 text-[11px] leading-relaxed text-muted-foreground">
+        Select this Iteration and add nodes from the palette, or drag a node onto it. Children read the current item with <code className="font-mono">{"{{ $iteration }}"}</code> (or a field, <code className="font-mono">{"{{ $iteration.name }}"}</code>) and its position with <code className="font-mono">{"{{ $iteration.index }}"}</code>. The output is a JSON array of each item&apos;s last result.
+      </p>
+      <UpdateFlowState config={config} onConfigChange={onConfigChange} stateKeys={stateKeys} />
+    </>;
+  }
+
+  if (nodeType === "stickyNote") {
+    return <Field hint="Notes are never executed." id="sticky-text" label="Note"><Textarea className="min-h-32" id="sticky-text" maxLength={4000} onChange={(event) => onConfigChange("text", event.target.value)} value={text("text")} /></Field>;
   }
 
   if (nodeType === "directReply") {
@@ -460,8 +596,8 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
       onConfigChange("scenarios", scenarios.filter((_, i) => i !== index));
     };
     return <>
-      <Field id="condition-agent-model" label="Model"><Select onValueChange={(value) => onConfigChange("model", String(value ?? ""))} value={text("model", "gpt-6-luna")}><SelectTrigger id="condition-agent-model"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="gpt-6-luna">GPT-6 Luna</SelectItem><SelectItem value="gpt-6.1-terra">GPT-6.1 Terra</SelectItem><SelectItem value="gpt-6.1-sol">GPT-6.1 Sol</SelectItem></SelectContent></Select></Field>
-      <Field id="condition-agent-credential" label="OpenAI credential"><Select onValueChange={(value) => onConfigChange("credentialId", value === "__server" ? undefined : String(value ?? ""))} value={text("credentialId", "__server") || "__server"}><SelectTrigger id="condition-agent-credential"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="__server">Server default</SelectItem>{credentials.filter((item) => item.provider === "openai").map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select></Field>
+      <ModelFields config={config} credentials={credentials} idPrefix="condition-agent" onConfigChange={onConfigChange} />
+      <Field hint={chips("instructions")} id="condition-agent-instructions" label="Instructions"><Textarea className="min-h-16" id="condition-agent-instructions" maxLength={4000} onChange={(event) => onConfigChange("instructions", event.target.value)} placeholder="You route customer messages for an online store." value={text("instructions")} /></Field>
       <Field hint={chips("inputMessage")} id="condition-agent-input" label="Input"><Textarea id="condition-agent-input" onChange={(event) => onConfigChange("inputMessage", event.target.value)} value={text("inputMessage", "{{ input }}")} /></Field>
       <SectionTitle>SCENARIOS</SectionTitle><div className="grid gap-2 px-4 pb-4">{scenarios.map((scenario, index) => <div className="flex gap-2" key={index}><Input aria-label={`Scenario ${index + 1}`} onChange={(event) => updateScenario(index, event.target.value)} placeholder={`Scenario ${index + 1}`} value={scenario} /><Button aria-label={`Remove scenario ${index + 1}`} onClick={() => removeScenario(index)} size="icon-sm" type="button" variant="ghost"><Trash2 /></Button></div>)}<Button onClick={() => onConfigChange("scenarios", [...scenarios, ""])} type="button" variant="outline"><Plus /> Add scenario</Button><p className="text-xs text-muted-foreground">The model chooses the first matching scenario or the else branch.</p></div>
       <UpdateFlowState config={config} onConfigChange={onConfigChange} stateKeys={stateKeys} />

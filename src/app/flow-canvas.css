@@ -129,6 +129,28 @@
   border-top: 2px solid #9333ea;
 }
 
+/* Iteration containers size to the React Flow node box and hold child nodes. */
+.flow-node.flow-node--iteration {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  border: 1.5px dashed color-mix(in oklch, #0284c7 55%, var(--border));
+  background: color-mix(in oklch, #0284c7 5%, var(--flow-node));
+}
+
+.flow-node.flow-node--stickyNote {
+  width: 240px;
+  border: 1px solid color-mix(in oklch, #eab308 45%, transparent);
+  background: color-mix(in oklch, #fde047 35%, var(--flow-node));
+  color: color-mix(in oklch, #422006 85%, var(--foreground));
+}
+
+:root[data-theme="dark"] .flow-node.flow-node--stickyNote,
+.dark .flow-node.flow-node--stickyNote {
+  background: color-mix(in oklch, #a16207 35%, var(--flow-node));
+  color: var(--foreground);
+}
+
 .flow-node:hover {
   border-color: color-mix(in oklch, var(--primary) 45%, var(--border));
   box-shadow: 0 7px 20px rgb(20 24 39 / 18%);

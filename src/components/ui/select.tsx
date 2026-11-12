@@ -5,7 +5,34 @@ import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { cn } from "cn"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
-const Select = SelectPrimitive.Root
+function textOf(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join("")
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) return textOf(node.props.children)
+  return ""
+}
+
+/** Collects { value: label } from SelectItem descendants so the trigger shows labels, not raw values. */
+function collectItems(node: React.ReactNode, items: Record<string, string>) {
+  React.Children.forEach(node, (child) => {
+    if (!React.isValidElement<{ value?: unknown; children?: React.ReactNode }>(child)) return
+    if (child.type === SelectItem && typeof child.props.value === "string") {
+      items[child.props.value] = textOf(child.props.children)
+      return
+    }
+    collectItems(child.props.children, items)
+  })
+}
+
+function Select<Value>({ children, items, ...props }: SelectPrimitive.Root.Props<Value>) {
+  const collected = React.useMemo(() => {
+    if (items) return items
+    const map: Record<string, string> = {}
+    collectItems(children, map)
+    return Object.keys(map).length ? map : undefined
+  }, [children, items])
+  return <SelectPrimitive.Root items={collected} {...props}>{children}</SelectPrimitive.Root>
+}
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
   return (

@@ -5,3 +5,16 @@ export function mcpActionName(toolName: string, actionName: string): string {
   const safeAction = actionName.replace(/[^A-Za-z0-9_]/g, "_").slice(0, 30);
   return `${toolName.slice(0, 24)}_${safeAction}_${(hash >>> 0).toString(16).padStart(8, "0")}`;
 }
+
+/** Built-in tools available on every Agent and Tool node. The id is what flows store. */
+export const BUILT_IN_TOOLS: { id: string; action: string; label: string; detail: string }[] = [
+  { id: "__calculator", action: "calculator", label: "Calculator", detail: "Built in" },
+  { id: "__current_datetime", action: "current_date_time", label: "Current date and time", detail: "Built in" },
+  { id: "__brave_search", action: "web_search", label: "Web search", detail: "Brave API" },
+  { id: "__requests_get", action: "requests_get", label: "Request GET", detail: "Allowed hosts" },
+  { id: "__requests_post", action: "requests_post", label: "Request POST", detail: "Allowed hosts" },
+  { id: "__requests_put", action: "requests_put", label: "Request PUT", detail: "Allowed hosts" },
+  { id: "__requests_delete", action: "requests_delete", label: "Request DELETE", detail: "Allowed hosts" },
+];
+
+export const BUILT_IN_TOOL_IDS = new Set(BUILT_IN_TOOLS.map((tool) => tool.id));

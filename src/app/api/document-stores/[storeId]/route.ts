@@ -1,4 +1,4 @@
-import { deleteDocumentStore, getDocumentStore, updateDocumentStore, storeInputSchema } from "@/lib/server/document-stores";
+import { deleteDocumentStore, describeDocumentStore, updateDocumentStore, storeInputSchema } from "@/lib/server/document-stores";
 import { errorJson, errorResponse } from "@/lib/server/errors";
 import { getSession } from "@/lib/server/session";
 
@@ -9,7 +9,7 @@ export async function GET(_request: Request, { params }: Context) {
   try {
     const session = await getSession();
     if (!session) return errorJson(401, "Authentication required");
-    return Response.json({ store: await getDocumentStore(session.workspaceId, (await params).storeId) });
+    return Response.json({ store: await describeDocumentStore(session.workspaceId, (await params).storeId) });
   } catch (error) { return errorResponse(error); }
 }
 

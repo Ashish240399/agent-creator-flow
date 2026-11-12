@@ -1,6 +1,6 @@
 "use client";
 
-import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } from "@xyflow/react";
+import { Handle, NodeResizer, Position, useUpdateNodeInternals, type Node, type NodeProps } from "@xyflow/react";
 import { useEffect } from "react";
 import {
   conditionHandle,
@@ -40,6 +40,8 @@ export const nodeMetadata: Record<NodeKind, { tag: string; eyebrow: string; help
   conditionAgent: { tag: "AI", eyebrow: "MODEL BRANCH", helper: "Chooses a scenario", title: "Condition Agent" },
   loop: { tag: "↺", eyebrow: "LOOP", helper: "Repeats bounded steps", title: "Loop" },
   executeFlow: { tag: "↗", eyebrow: "SUBFLOW", helper: "Runs another flow", title: "Execute Flow" },
+  iteration: { tag: "[]", eyebrow: "ITERATION", helper: "Runs its children for each item", title: "Iteration" },
+  stickyNote: { tag: "✎", eyebrow: "NOTE", helper: "Canvas note, never runs", title: "Sticky Note" },
 };
 
 const nodeAccentClasses: Record<NodeKind, string> = {
@@ -55,6 +57,8 @@ const nodeAccentClasses: Record<NodeKind, string> = {
   conditionAgent: "flow-node--condition",
   loop: "flow-node--loop",
   executeFlow: "flow-node--executeFlow",
+  iteration: "flow-node--iteration",
+  stickyNote: "flow-node--stickyNote",
 };
 
 export const nodeIconClasses: Record<NodeKind, string> = {
@@ -70,6 +74,8 @@ export const nodeIconClasses: Record<NodeKind, string> = {
   conditionAgent: "bg-amber-500/10 text-amber-800 ring-1 ring-amber-500/20 dark:text-amber-300",
   loop: "bg-indigo-500/10 text-indigo-700 ring-1 ring-indigo-500/20 dark:text-indigo-300",
   executeFlow: "bg-purple-500/10 text-purple-700 ring-1 ring-purple-500/20 dark:text-purple-300",
+  iteration: "bg-sky-500/10 text-sky-700 ring-1 ring-sky-500/20 dark:text-sky-300",
+  stickyNote: "bg-yellow-500/15 text-yellow-800 ring-1 ring-yellow-500/25 dark:text-yellow-200",
 };
 
 export const statusDotClasses: Record<NodeRunStatus, string> = {
@@ -84,7 +90,15 @@ export const statusDotClasses: Record<NodeRunStatus, string> = {
 function summaryFor(data: FlowNodeData): string {
   const { nodeType, config } = data;
   if (nodeType === "agent" || nodeType === "llm") {
-    return typeof config.model === "string" ? config.model : "gpt-6-luna";
+    const model = typeof config.model === "string" ? config.model : "gpt-6-luna";
+    const tools = Array.isArray(config.toolIds) ? config.toolIds.length : 0;
+    const stores = Array.isArray(config.storeIds) ? config.storeIds.length : 0;
+    const extras = [tools && `${tools} tool${tools === 1 ? "" : "s"}`, stores && `${stores} store${stores === 1 ? "" : "s"}`, nodeType === "llm" && Array.isArray(config.structuredOutput) && config.structuredOutput.length && "JSON"].filter(Boolean);
+    return extras.length ? `${model} · ${extras.join(" · ")}` : model;
+  }
+  if (nodeType === "http") {
+    const url = typeof config.url === "string" && config.url ? config.url : "Set a URL";
+    return `${String(config.method ?? "GET")} ${url}`;
   }
   if (nodeType === "directReply") {
     const message = typeof config.message === "string" && config.message ? config.message : "Add a reply message";
@@ -118,7 +132,44 @@ function branchesFor(config: Record<string, unknown>): Branch[] {
   ];
 }
 
-export function FlowNode({ id, data, selected }: NodeProps<CanvasNode>) {
+function StickyNoteNode({ data, selected }: Pick<NodeProps<CanvasNode>, "data" | "selected">) {
+  const text = typeof data.config.text === "string" && data.config.text.trim() ? data.config.text : "Select this note and write in its settings.";
+  return (
+    <article className={cn("flow-node flow-node--stickyNote max-w-64 px-3.5 py-3 text-xs leading-relaxed whitespace-pre-wrap", selected && "is-selected")}>
+      <span className="mb-1 block text-[9px] font-semibold tracking-[0.08em] text-yellow-900/70 dark:text-yellow-100/70">{data.label.toUpperCase()}</span>
+      {text}
+    </article>
+  );
+}
+
+function IterationNode({ data, selected }: Pick<NodeProps<CanvasNode>, "data" | "selected">) {
+  const meta = nodeMetadata.iteration;
+  return (
+    <div className={cn("flow-node flow-node--iteration size-full", selected && "is-selected", data.hasIssue && "ring-2 ring-destructive/50")}>
+      <NodeResizer isVisible={selected} lineClassName="!border-primary/40" minHeight={200} minWidth={320} />
+      <Handle type="target" position={Position.Left} id="input" />
+      <div className="flex items-center gap-2 px-3.5 pt-3">
+        <span className={cn("grid size-6 place-items-center rounded-md text-[9px] font-extrabold", nodeIconClasses.iteration)}>{meta.tag}</span>
+        <span className="text-[9px] font-semibold tracking-[0.08em] text-muted-foreground">{meta.eyebrow}</span>
+        <span className="text-sm font-semibold text-card-foreground">{data.label}</span>
+        {data.status && <span className={cn("ml-auto size-2 rounded-full", statusDotClasses[data.status])} title={data.status} />}
+      </div>
+      <p className="px-3.5 pt-1 text-[10px] text-muted-foreground">
+        For each item in <code className="font-mono">{String(data.config.arrayInput ?? "[]").slice(0, 48)}</code>. Drag nodes inside; read the item with <code className="font-mono">{"{{ $iteration }}"}</code>.
+      </p>
+      <Handle type="source" position={Position.Right} id="output" />
+      {data.status === "INPROGRESS" && <div className="flow-node__progress" />}
+    </div>
+  );
+}
+
+export function FlowNode(props: NodeProps<CanvasNode>) {
+  if (props.data.nodeType === "stickyNote") return <StickyNoteNode data={props.data} selected={props.selected} />;
+  if (props.data.nodeType === "iteration") return <IterationNode data={props.data} selected={props.selected} />;
+  return <StepNode {...props} />;
+}
+
+function StepNode({ id, data, selected }: NodeProps<CanvasNode>) {
   const meta = nodeMetadata[data.nodeType];
   const updateNodeInternals = useUpdateNodeInternals();
   const branches = data.nodeType === "condition" ? branchesFor(data.config) : data.nodeType === "conditionAgent" ? [

@@ -2,7 +2,7 @@ import "server-only";
 
 import { calculateExpression } from "@/lib/agentflow/calculator";
 import { canonicalNodeKind, nodeConfig } from "@/lib/agentflow/nodes";
-import { mcpActionName } from "@/lib/agentflow/tool-names";
+import { BUILT_IN_TOOL_IDS, mcpActionName } from "@/lib/agentflow/tool-names";
 import type { FlowDefinition } from "@/lib/agentflow/types";
 import type { AgentToolAction } from "@/lib/agentflow/engine";
 import { AppError } from "@/lib/server/errors";
@@ -18,7 +18,7 @@ export async function prepareFlowRunResources(workspaceId: string, flowData: Flo
   for (const node of flowData.nodes) {
     const kind = canonicalNodeKind(node);
     const config = nodeConfig(node);
-    if (kind === "agent" || kind === "llm" || kind === "conditionAgent") {
+    if (kind === "agent" || kind === "llm" || kind === "conditionAgent" || kind === "http") {
       if (typeof config.credentialId === "string" && config.credentialId) credentialIds.add(config.credentialId);
     }
     if (kind === "agent" && Array.isArray(config.toolIds)) {
@@ -27,7 +27,7 @@ export async function prepareFlowRunResources(workspaceId: string, flowData: Flo
     if (kind === "tool" && typeof config.toolId === "string" && config.toolId) toolIds.add(config.toolId);
     for (const match of JSON.stringify(config).matchAll(/\{\{\s*\$vars\.([A-Za-z][A-Za-z0-9_]*)\s*\}\}/g)) variableNames.add(match[1]);
   }
-  const tools = await Promise.all([...toolIds].filter((id) => id !== "__calculator" && id !== "__brave_search").map((id) => getWorkspaceTool(workspaceId, id)));
+  const tools = await Promise.all([...toolIds].filter((id) => !BUILT_IN_TOOL_IDS.has(id)).map((id) => getWorkspaceTool(workspaceId, id)));
   if (toolIds.has("__brave_search")) variableNames.add("BRAVE_API_KEY");
   for (const tool of tools) {
     for (const token of Object.values(tool.headers)) {
@@ -71,13 +71,43 @@ export async function prepareFlowRunResources(workspaceId: string, flowData: Flo
       return JSON.stringify(results);
     },
   }];
+  if (toolIds.has("__current_datetime")) toolActions.__current_datetime = [{
+    name: "current_date_time", description: "Get the current server date and time in ISO 8601 format (UTC).",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    invoke: async () => new Date().toISOString(),
+  }];
+  for (const method of ["GET", "POST", "PUT", "DELETE"] as const) {
+    const id = `__requests_${method.toLowerCase()}`;
+    if (!toolIds.has(id)) continue;
+    const withBody = method === "POST" || method === "PUT";
+    toolActions[id] = [{
+      name: `requests_${method.toLowerCase()}`,
+      description: `Send an HTTP ${method} request to an allowed public HTTPS URL and return the response body.${withBody ? " The body is sent as JSON." : ""}`,
+      parameters: {
+        type: "object",
+        properties: { url: { type: "string", description: "Full HTTPS URL" }, ...(withBody ? { body: { type: "string", description: "JSON request body" } } : {}) },
+        required: ["url"],
+        additionalProperties: false,
+      },
+      invoke: async (args) => {
+        if (typeof args.url !== "string") throw new AppError("Request URL must be text", 400);
+        const body = withBody && typeof args.body === "string" ? args.body : undefined;
+        if (body !== undefined) { try { JSON.parse(body); } catch { throw new AppError("Request body must be JSON", 400); } }
+        const response = await safeRemoteFetch(args.url, { method, ...(body !== undefined ? { body, headers: { "Content-Type": "application/json" } } : {}) });
+        const text = await limitedResponseText(response);
+        if (!response.ok) throw new AppError(`Request returned HTTP ${response.status}`, 502);
+        return text;
+      },
+    }];
+  }
   for (const tool of tools) {
     if (tool.kind === "customHttp") {
       toolActions[tool.id] = [{ name: tool.name, description: tool.description, parameters: customToolSchema(tool), invoke: (args) => callWorkspaceTool(tool, undefined, args, vars) }];
     } else {
       const discovered = await discoverMcpActions(tool, vars);
       const enabled = discovered.filter((action) => tool.selectedTools.includes(action.name));
-      if (enabled.length !== new Set(tool.selectedTools).size) throw new AppError(`An enabled action on MCP server ${tool.name} is unavailable`, 400);
+      const missing = tool.selectedTools.filter((name) => !discovered.some((action) => action.name === name));
+      if (missing.length) throw new AppError(`MCP server ${tool.name} no longer lists ${missing.join(", ")}. Open Tools, discover actions again and update the selection.`, 400);
       toolActions[tool.id] = enabled.map((action) => ({
         name: mcpActionName(tool.name, action.name),
         description: action.description || `${tool.name}: ${action.name}`,

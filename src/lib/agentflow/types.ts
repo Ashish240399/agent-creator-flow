@@ -4,6 +4,10 @@ export const FlowNodeSchema = z.object({
   id: z.string().min(1).max(120),
   type: z.string().optional(),
   position: z.object({ x: z.number(), y: z.number() }),
+  /** Set on nodes placed inside an Iteration container. */
+  parentId: z.string().min(1).max(120).optional(),
+  width: z.number().positive().max(10_000).optional(),
+  height: z.number().positive().max(10_000).optional(),
   data: z.record(z.string(), z.unknown()),
 });
 

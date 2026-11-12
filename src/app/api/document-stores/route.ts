@@ -1,4 +1,4 @@
-import { createDocumentStore, listDocumentStores, storeInputSchema } from "@/lib/server/document-stores";
+import { createDocumentStore, listDocumentStores, storageUsage, storeInputSchema } from "@/lib/server/document-stores";
 import { errorJson, errorResponse } from "@/lib/server/errors";
 import { getSession } from "@/lib/server/session";
 
@@ -8,7 +8,8 @@ export async function GET() {
   try {
     const session = await getSession();
     if (!session) return errorJson(401, "Authentication required");
-    return Response.json({ stores: await listDocumentStores(session.workspaceId) });
+    const [stores, usage] = await Promise.all([listDocumentStores(session.workspaceId), storageUsage()]);
+    return Response.json({ stores, usage });
   } catch (error) { return errorResponse(error); }
 }
 
