@@ -263,7 +263,9 @@ export function AgentBuilder() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
-  const [chatId, setChatId] = useState(() => crypto.randomUUID());
+  // Generated after mount: a random ID in the initial render differs between the
+  // prerendered HTML and the client, which breaks hydration (React error #418).
+  const [chatId, setChatId] = useState("");
   const [checklistOpen, setChecklistOpen] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -362,6 +364,10 @@ export function AgentBuilder() {
       setWorkspaceError(error instanceof Error ? error.message : "Could not connect to your workspace.");
     }
   }, [loadFlow]);
+
+  useEffect(() => {
+    setChatId((current) => current || crypto.randomUUID());
+  }, []);
 
   useEffect(() => {
     void loadWorkspace();
@@ -910,7 +916,7 @@ export function AgentBuilder() {
                   <span className="size-1.5 rounded-full bg-emerald-500" />
                   Agentflow
                 </Badge>
-                <span className="font-mono" title={`Chat session ${chatId}. Clear the chat to start a new one.`}>session {chatId.slice(0, 8)}</span>
+                <span className="font-mono" title={chatId ? `Chat session ${chatId}. Clear the chat to start a new one.` : undefined}>session {chatId ? chatId.slice(0, 8) : "…"}</span>
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
                 {messages.length === 0 ? (
