@@ -109,6 +109,26 @@
   border-top: 2px solid var(--muted-foreground);
 }
 
+.flow-node--retriever {
+  border-top: 2px solid #0891b2;
+}
+
+.flow-node--tool {
+  border-top: 2px solid #ea580c;
+}
+
+.flow-node--http {
+  border-top: 2px solid #0d9488;
+}
+
+.flow-node--loop {
+  border-top: 2px solid #6366f1;
+}
+
+.flow-node--executeFlow {
+  border-top: 2px solid #9333ea;
+}
+
 .flow-node:hover {
   border-color: color-mix(in oklch, var(--primary) 45%, var(--border));
   box-shadow: 0 7px 20px rgb(20 24 39 / 18%);

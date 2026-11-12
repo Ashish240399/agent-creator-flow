@@ -2,9 +2,9 @@
 
 import type { FlowDefinition, FlowEdge, FlowNode } from "@/lib/agentflow/types";
 
-export type NodeKind = "start" | "agent" | "llm" | "condition" | "directReply" | "customFunction";
+export type NodeKind = "start" | "agent" | "llm" | "condition" | "conditionAgent" | "loop" | "executeFlow" | "directReply" | "customFunction" | "retriever" | "tool" | "http";
 
-export const SUPPORTED_NODE_KINDS: NodeKind[] = ["start", "agent", "llm", "condition", "directReply", "customFunction"];
+export const SUPPORTED_NODE_KINDS: NodeKind[] = ["start", "agent", "llm", "condition", "conditionAgent", "loop", "executeFlow", "directReply", "customFunction", "retriever", "tool", "http"];
 
 export type ConditionValueType = "string" | "number" | "boolean";
 
@@ -56,9 +56,14 @@ export function canonicalNodeKind(node: Pick<FlowNode, "type" | "data">): string
   const normalized = raw.toLowerCase().replace(/[\s_-]/g, "");
   if (normalized.includes("start")) return "start";
   if (normalized.includes("conditionagent")) return "conditionAgent";
+  if (normalized === "loop" || normalized.includes("loopagentflow")) return "loop";
+  if (normalized.includes("executeflow")) return "executeFlow";
   if (normalized.includes("condition")) return "condition";
   if (normalized.includes("directreply")) return "directReply";
   if (normalized.includes("customfunction")) return "customFunction";
+  if (normalized.includes("retriever")) return "retriever";
+  if (normalized === "tool" || normalized.includes("toolagentflow")) return "tool";
+  if (normalized === "http" || normalized.includes("httpagentflow")) return "http";
   if (normalized === "agent" || normalized.includes("agentagentflow")) return "agent";
   if (normalized === "llm" || normalized.includes("llmagentflow")) return "llm";
   return normalized;
@@ -226,12 +231,36 @@ export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">)
       issues.push({ nodeId: node.id, severity: "error", message: "Connect the Start node to the next step." });
     }
 
-    if ((kind === "agent" || kind === "llm") && !String(config.model ?? "").trim()) {
+    if ((kind === "agent" || kind === "llm" || kind === "conditionAgent") && !String(config.model ?? "").trim()) {
       issues.push({ nodeId: node.id, severity: "error", message: `${name}: choose a model.` });
     }
 
     if (kind === "directReply" && !String(config.message ?? "").trim()) {
       issues.push({ nodeId: node.id, severity: "error", message: `${name}: write a reply message.` });
+    }
+
+    if (kind === "retriever" && (!Array.isArray(config.storeIds) || config.storeIds.length === 0)) {
+      issues.push({ nodeId: node.id, severity: "error", message: `${name}: select a document store.` });
+    }
+    if (kind === "tool" && !String(config.toolId ?? "").trim()) {
+      issues.push({ nodeId: node.id, severity: "error", message: `${name}: select a tool.` });
+    }
+    if (kind === "http" && !String(config.url ?? "").trim()) {
+      issues.push({ nodeId: node.id, severity: "error", message: `${name}: enter an HTTPS URL.` });
+    }
+    if (kind === "conditionAgent" && (!Array.isArray(config.scenarios) || !config.scenarios.some((item) => typeof item === "string" && item.trim()))) {
+      issues.push({ nodeId: node.id, severity: "error", message: `${name}: add at least one scenario.` });
+    }
+    if (kind === "loop") {
+      if (typeof config.loopBackTo !== "string" || !ids.has(config.loopBackTo) || config.loopBackTo === node.id) {
+        issues.push({ nodeId: node.id, severity: "error", message: `${name}: choose an earlier node to loop back to.` });
+      }
+      if (typeof config.maxLoopCount !== "number" || !Number.isInteger(config.maxLoopCount) || config.maxLoopCount < 1 || config.maxLoopCount > 10) {
+        issues.push({ nodeId: node.id, severity: "error", message: `${name}: loop count must be 1 to 10.` });
+      }
+    }
+    if (kind === "executeFlow" && !String(config.flowId ?? "").trim()) {
+      issues.push({ nodeId: node.id, severity: "error", message: `${name}: select a flow to execute.` });
     }
 
     if (kind === "customFunction") {

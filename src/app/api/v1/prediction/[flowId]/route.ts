@@ -2,9 +2,12 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { runAgentflow, type AgentflowEvent, type ChatHistoryItem, type NodeStatus } from "@/lib/agentflow/engine";
 import { addChatMessage, loadSessionHistory } from "@/lib/server/chat-messages";
+import { retrieveStoreChunks } from "@/lib/server/document-stores";
 import { AppError, errorJson, errorResponse } from "@/lib/server/errors";
 import { checkpointExecution, finishExecution, startExecution } from "@/lib/server/executions";
 import { getFlow } from "@/lib/server/flows";
+import { prepareFlowRunResources } from "@/lib/server/flow-run-resources";
+import { executeHttpNode } from "@/lib/server/http-node";
 import { getSession } from "@/lib/server/session";
 
 export const runtime = "nodejs";
@@ -106,6 +109,8 @@ export async function POST(request: Request, { params }: RouteContext) {
     const flow = await getFlow(session.workspaceId, flowId);
     if (!flow) return errorJson(404, "Flow not found");
 
+    const { credentials, vars, toolActions } = await prepareFlowRunResources(session.workspaceId, flow.flowData);
+
     const chatId = input.chatId || randomUUID();
     const sessionId = input.overrideConfig?.sessionId || chatId;
     const startState = Object.fromEntries(
@@ -121,6 +126,28 @@ export async function POST(request: Request, { params }: RouteContext) {
     const base = { workspaceId: session.workspaceId, chatflowid: flowId, chatId, sessionId, chatType: "INTERNAL" as const };
     await addChatMessage({ ...base, role: "userMessage", content: input.question, executionId: execution.id });
 
+    const runNested = async (targetId: string, question: string, ancestry: string[]): Promise<string> => {
+      if (ancestry.includes(targetId) || ancestry.length >= 4) throw new AppError("Subflow recursion limit reached", 400);
+      const child = await getFlow(session.workspaceId, targetId);
+      if (!child) throw new AppError("Selected subflow is unavailable", 400);
+      const resources = await prepareFlowRunResources(session.workspaceId, child.flowData);
+      const result = await runAgentflow({
+        flowId: targetId,
+        flowData: child.flowData,
+        question,
+        chatId,
+        sessionId,
+        history: [],
+        ...resources,
+        httpRequest: executeHttpNode,
+        retrieveChunks: (storeIds, query, topK) => retrieveStoreChunks(session.workspaceId, storeIds, query, topK),
+        executeFlow: (id, text) => runNested(id, text, [...ancestry, targetId]),
+        signal: request.signal,
+        timeoutMs: RUN_TIMEOUT_MS,
+      });
+      return result.text;
+    };
+
     const run = (callbacks: { onToken?: (token: string) => void; onEvent?: (event: AgentflowEvent) => void }) =>
       runAgentflow({
         flowId,
@@ -130,6 +157,12 @@ export async function POST(request: Request, { params }: RouteContext) {
         sessionId,
         history,
         startState,
+        credentials,
+        vars,
+        toolActions,
+        httpRequest: executeHttpNode,
+        retrieveChunks: (storeIds, query, topK) => retrieveStoreChunks(session.workspaceId, storeIds, query, topK),
+        executeFlow: (id, text) => runNested(id, text, [flowId]),
         signal: request.signal,
         timeoutMs: RUN_TIMEOUT_MS,
         ...callbacks,

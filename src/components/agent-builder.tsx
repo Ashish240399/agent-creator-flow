@@ -41,6 +41,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { AuthDialog } from "@/components/auth-dialog";
 import { FlowNode, nodeMetadata, statusDotClasses, type CanvasNode, type FlowNodeData, type NodeKind, type NodeRunStatus } from "@/components/flow-nodes";
@@ -64,7 +65,11 @@ import { collectFlowIssues, keyValueList, nodeConfig, type FlowIssue } from "@/l
 import type { FlowDefinition } from "@/lib/agentflow/types";
 
 type FlowSummary = { id: string; name: string; updatedAt?: string };
-type RunStep = { nodeId: string; label: string; nodeType: string; status: NodeRunStatus; elapsedMs?: number; output?: string; branch?: string; error?: string };
+type CredentialSummary = { id: string; name: string; provider: string };
+type VariableSummary = { id: string; name: string; type: "static" | "runtime" };
+type StoreSummary = { id: string; name: string; chunkCount: number };
+type ToolSummary = { id: string; name: string; kind: "customHttp" | "mcp"; selectedTools?: string[] };
+type RunStep = { nodeId: string; label: string; nodeType: string; status: NodeRunStatus; elapsedMs?: number; output?: string; branch?: string; error?: string; usedTools?: string[]; sources?: { name: string; chunk: number }[] };
 type ChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -84,6 +89,12 @@ const paletteBadgeClasses: Record<NodeKind, string> = {
   condition: "bg-amber-500/10 text-amber-800 ring-1 ring-amber-500/20 dark:text-amber-300",
   directReply: "bg-rose-500/10 text-rose-700 ring-1 ring-rose-500/20 dark:text-rose-300",
   customFunction: "bg-slate-500/10 text-slate-700 ring-1 ring-slate-500/20 dark:text-slate-300",
+  retriever: "bg-cyan-500/10 text-cyan-700 ring-1 ring-cyan-500/20 dark:text-cyan-300",
+  tool: "bg-orange-500/10 text-orange-700 ring-1 ring-orange-500/20 dark:text-orange-300",
+  http: "bg-teal-500/10 text-teal-700 ring-1 ring-teal-500/20 dark:text-teal-300",
+  conditionAgent: "bg-amber-500/10 text-amber-800 ring-1 ring-amber-500/20 dark:text-amber-300",
+  loop: "bg-indigo-500/10 text-indigo-700 ring-1 ring-indigo-500/20 dark:text-indigo-300",
+  executeFlow: "bg-purple-500/10 text-purple-700 ring-1 ring-purple-500/20 dark:text-purple-300",
 };
 
 function makeNode(id: string, nodeType: NodeKind, x: number, y: number): CanvasNode {
@@ -94,6 +105,12 @@ function makeNode(id: string, nodeType: NodeKind, x: number, y: number): CanvasN
     condition: "Condition",
     directReply: "Direct Reply",
     customFunction: "Custom Function",
+    retriever: "Retriever",
+    tool: "Tool",
+    http: "HTTP",
+    conditionAgent: "Condition Agent",
+    loop: "Loop",
+    executeFlow: "Execute Flow",
   };
   const config: Record<string, unknown> = {};
   if (nodeType === "start") {
@@ -110,6 +127,12 @@ function makeNode(id: string, nodeType: NodeKind, x: number, y: number): CanvasN
     config.memoryWindow = 20;
   }
   if (nodeType === "directReply") config.message = "Thanks for reaching out. How can I help?";
+  if (nodeType === "retriever") { config.storeIds = []; config.query = "{{ input }}"; }
+  if (nodeType === "tool") { config.toolId = ""; config.arguments = "{}"; }
+  if (nodeType === "http") { config.method = "GET"; config.url = ""; config.headers = "{}"; config.body = ""; }
+  if (nodeType === "conditionAgent") { config.model = "gpt-6-luna"; config.scenarios = ["The user needs help with an order"]; config.inputMessage = "{{ input }}"; }
+  if (nodeType === "loop") { config.loopBackTo = ""; config.maxLoopCount = 5; }
+  if (nodeType === "executeFlow") { config.flowId = ""; config.inputMessage = "{{ input }}"; }
   if (nodeType === "condition") {
     config.conditions = [{ type: "string", value1: "{{ input }}", operation: "contains", value2: "urgent" }];
   }
@@ -211,9 +234,16 @@ const paletteItems: { type: NodeKind; label: string; detail: string; badge: stri
   { type: "condition", label: "Condition", detail: "Choose a branch", badge: "IF" },
   { type: "directReply", label: "Direct Reply", detail: "Send a fixed response", badge: "↗" },
   { type: "customFunction", label: "Custom Function", detail: "Requires a code sandbox", badge: "ƒ" },
+  { type: "retriever", label: "Retriever", detail: "Search document stores", badge: "KB" },
+  { type: "tool", label: "Tool", detail: "Call a custom or MCP action", badge: "TL" },
+  { type: "http", label: "HTTP", detail: "Request an allowed HTTPS host", badge: "↔" },
+  { type: "conditionAgent", label: "Condition Agent", detail: "Choose a branch with a model", badge: "AI" },
+  { type: "loop", label: "Loop", detail: "Repeat up to a set count", badge: "↺" },
+  { type: "executeFlow", label: "Execute Flow", detail: "Run another workspace flow", badge: "↗" },
 ];
 
 export function AgentBuilder() {
+  const router = useRouter();
   const [nodes, setNodes] = useState<CanvasNode[]>(starterNodes);
   const [edges, setEdges] = useState<Edge[]>(starterEdges);
   const [viewport, setViewport] = useState({ x: 0, y: 0, zoom: 1 });
@@ -221,6 +251,10 @@ export function AgentBuilder() {
   const [flowId, setFlowId] = useState<string | null>(null);
   const [flowName, setFlowName] = useState("Customer support agent");
   const [flows, setFlows] = useState<FlowSummary[]>([]);
+  const [credentials, setCredentials] = useState<CredentialSummary[]>([]);
+  const [workspaceVariables, setWorkspaceVariables] = useState<VariableSummary[]>([]);
+  const [documentStores, setDocumentStores] = useState<StoreSummary[]>([]);
+  const [tools, setTools] = useState<ToolSummary[]>([]);
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [rightTab, setRightTab] = useState<"chat" | "settings">("chat");
@@ -298,10 +332,30 @@ export function AgentBuilder() {
       if (!sessionResponse.ok) return;
       const session = await sessionResponse.json();
       setUser(session.user);
-      const response = await fetch("/api/flows", { cache: "no-store" });
-      const result = await response.json();
+      const [response, credentialsResponse, variablesResponse, storesResponse, toolsResponse] = await Promise.all([
+        fetch("/api/flows", { cache: "no-store" }),
+        fetch("/api/credentials", { cache: "no-store" }),
+        fetch("/api/variables", { cache: "no-store" }),
+        fetch("/api/document-stores", { cache: "no-store" }),
+        fetch("/api/tools", { cache: "no-store" }),
+      ]);
+      const [result, credentialResult, variableResult, storesResult, toolsResult] = await Promise.all([
+        response.json().catch(() => ({})),
+        credentialsResponse.json().catch(() => ({})),
+        variablesResponse.json().catch(() => ({})),
+        storesResponse.json().catch(() => ({})),
+        toolsResponse.json().catch(() => ({})),
+      ]);
       if (!response.ok) throw new Error(result.error || "Could not load your flows.");
+      if (!credentialsResponse.ok) throw new Error(credentialResult.error || "Could not load workspace credentials.");
+      if (!variablesResponse.ok) throw new Error(variableResult.error || "Could not load workspace variables.");
+      if (!storesResponse.ok) throw new Error(storesResult.error || "Could not load document stores.");
+      if (!toolsResponse.ok) throw new Error(toolsResult.error || "Could not load tools.");
       const options = result.flows as FlowSummary[];
+      setCredentials(credentialResult.credentials as CredentialSummary[]);
+      setWorkspaceVariables(variableResult.variables as VariableSummary[]);
+      setDocumentStores(storesResult.stores as StoreSummary[]);
+      setTools(toolsResult.tools as ToolSummary[]);
       setFlows(options);
       if (options[0]) await loadFlow(options[0].id);
     } catch (error) {
@@ -530,6 +584,10 @@ export function AgentBuilder() {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
     setUser(null);
     setFlows([]);
+    setCredentials([]);
+    setWorkspaceVariables([]);
+    setDocumentStores([]);
+    setTools([]);
     createNewFlow();
   };
 
@@ -621,13 +679,13 @@ export function AgentBuilder() {
           <Button aria-label="Flows" className="bg-primary/10 text-primary" size="icon" title="Flows" type="button" variant="ghost">
             <LayoutGrid aria-hidden="true" />
           </Button>
-          <Button aria-label="Credentials" size="icon" title="Credentials" type="button" variant="ghost">
+          <Button aria-label="Credentials and variables" onClick={() => router.push("/workspace/resources")} size="icon" title="Credentials and variables" type="button" variant="ghost">
             <KeyRound aria-hidden="true" />
           </Button>
-          <Button aria-label="Document stores" size="icon" title="Document stores" type="button" variant="ghost">
+          <Button aria-label="Document stores" onClick={() => router.push("/workspace/document-stores")} size="icon" title="Document stores" type="button" variant="ghost">
             <Database aria-hidden="true" />
           </Button>
-          <Button aria-label="Tools" size="icon" title="Tools" type="button" variant="ghost">
+          <Button aria-label="Tools" onClick={() => router.push("/workspace/tools")} size="icon" title="Tools" type="button" variant="ghost">
             <Wrench aria-hidden="true" />
           </Button>
           <div className="flex-1" />
@@ -675,7 +733,7 @@ export function AgentBuilder() {
 
           <div className="mb-2 mt-5 flex items-center justify-between px-1 text-[10px] font-semibold tracking-[0.12em] text-muted-foreground">
             <span>AGENTFLOW NODES</span>
-            <Badge variant="secondary">6</Badge>
+            <Badge variant="secondary">{paletteItems.length}</Badge>
           </div>
           <div className="grid gap-1">
             {paletteItems.map((item) => {
@@ -979,12 +1037,17 @@ export function AgentBuilder() {
                   </div>
 
                   <NodeSettings
+                    credentials={credentials}
+                    documentStores={documentStores}
+                    tools={tools}
+                    flows={flows.filter((flow) => flow.id !== flowId)}
                     key={activeNode.id}
                     node={activeNode}
                     onConfigChange={updateNodeConfig}
                     onRemapSourceHandles={remapSourceHandles}
                     stateKeys={stateKeys}
                     upstream={upstreamNodes}
+                    workspaceVariables={workspaceVariables.map((variable) => variable.name)}
                   />
                   <div className="mx-4 mt-2 flex items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
                     <span>Changes save with your flow</span>
@@ -1082,6 +1145,8 @@ function RunSteps({ steps, executionId }: { steps: RunStep[]; executionId?: stri
               {!step.error && step.output && step.nodeType !== "start" && (
                 <p className="line-clamp-2 pl-3.5 text-muted-foreground">{step.output}</p>
               )}
+              {!!step.usedTools?.length && <p className="pl-3.5 text-muted-foreground">Tools: {step.usedTools.join(", ")}</p>}
+              {!!step.sources?.length && <p className="pl-3.5 text-muted-foreground">Sources: {[...new Set(step.sources.map((source) => source.name))].join(", ")}</p>}
             </li>
           ))}
           <li className="mt-1 flex justify-between border-t pt-1.5 font-mono text-[10px] text-muted-foreground">

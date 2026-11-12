@@ -34,6 +34,12 @@ export const nodeMetadata: Record<NodeKind, { tag: string; eyebrow: string; help
   condition: { tag: "IF", eyebrow: "BRANCH", helper: "Routes by a condition", title: "Condition" },
   directReply: { tag: "↗", eyebrow: "RESPONSE", helper: "Returns a fixed message", title: "Direct Reply" },
   customFunction: { tag: "ƒ", eyebrow: "CODE", helper: "Sandbox required", title: "Custom Function" },
+  retriever: { tag: "KB", eyebrow: "KNOWLEDGE", helper: "Searches document stores", title: "Retriever" },
+  tool: { tag: "TL", eyebrow: "TOOL", helper: "Runs a selected action", title: "Tool" },
+  http: { tag: "↔", eyebrow: "HTTP", helper: "Calls an HTTPS endpoint", title: "HTTP" },
+  conditionAgent: { tag: "AI", eyebrow: "MODEL BRANCH", helper: "Chooses a scenario", title: "Condition Agent" },
+  loop: { tag: "↺", eyebrow: "LOOP", helper: "Repeats bounded steps", title: "Loop" },
+  executeFlow: { tag: "↗", eyebrow: "SUBFLOW", helper: "Runs another flow", title: "Execute Flow" },
 };
 
 const nodeAccentClasses: Record<NodeKind, string> = {
@@ -43,6 +49,12 @@ const nodeAccentClasses: Record<NodeKind, string> = {
   condition: "flow-node--condition",
   directReply: "flow-node--directReply",
   customFunction: "flow-node--customFunction",
+  retriever: "flow-node--retriever",
+  tool: "flow-node--tool",
+  http: "flow-node--http",
+  conditionAgent: "flow-node--condition",
+  loop: "flow-node--loop",
+  executeFlow: "flow-node--executeFlow",
 };
 
 export const nodeIconClasses: Record<NodeKind, string> = {
@@ -52,6 +64,12 @@ export const nodeIconClasses: Record<NodeKind, string> = {
   condition: "bg-amber-500/10 text-amber-800 ring-1 ring-amber-500/20 dark:text-amber-300",
   directReply: "bg-rose-500/10 text-rose-700 ring-1 ring-rose-500/20 dark:text-rose-300",
   customFunction: "bg-slate-500/10 text-slate-700 ring-1 ring-slate-500/20 dark:text-slate-300",
+  retriever: "bg-cyan-500/10 text-cyan-700 ring-1 ring-cyan-500/20 dark:text-cyan-300",
+  tool: "bg-orange-500/10 text-orange-700 ring-1 ring-orange-500/20 dark:text-orange-300",
+  http: "bg-teal-500/10 text-teal-700 ring-1 ring-teal-500/20 dark:text-teal-300",
+  conditionAgent: "bg-amber-500/10 text-amber-800 ring-1 ring-amber-500/20 dark:text-amber-300",
+  loop: "bg-indigo-500/10 text-indigo-700 ring-1 ring-indigo-500/20 dark:text-indigo-300",
+  executeFlow: "bg-purple-500/10 text-purple-700 ring-1 ring-purple-500/20 dark:text-purple-300",
 };
 
 export const statusDotClasses: Record<NodeRunStatus, string> = {
@@ -103,7 +121,10 @@ function branchesFor(config: Record<string, unknown>): Branch[] {
 export function FlowNode({ id, data, selected }: NodeProps<CanvasNode>) {
   const meta = nodeMetadata[data.nodeType];
   const updateNodeInternals = useUpdateNodeInternals();
-  const branches = data.nodeType === "condition" ? branchesFor(data.config) : [];
+  const branches = data.nodeType === "condition" ? branchesFor(data.config) : data.nodeType === "conditionAgent" ? [
+    ...(Array.isArray(data.config.scenarios) ? data.config.scenarios : []).map((scenario, index) => ({ id: conditionHandle(index), label: String(index + 1), detail: String(scenario), tone: "match" as const })),
+    { id: ELSE_HANDLE, label: "else", tone: "else" as const },
+  ] : [];
   const branchKey = branches.map((branch) => branch.id).join("|");
 
   // Handles are measured once; re-measure when conditions are added or removed.
@@ -130,7 +151,7 @@ export function FlowNode({ id, data, selected }: NodeProps<CanvasNode>) {
       </div>
       <div className="mt-3 text-sm leading-snug font-semibold text-card-foreground">{data.label}</div>
 
-      {data.nodeType === "condition" ? (
+      {(data.nodeType === "condition" || data.nodeType === "conditionAgent") ? (
         <div className="mt-2 grid gap-1">
           {branches.map((branch) => (
             <div className="relative flex h-5 items-center justify-end gap-1.5 text-[10px]" key={branch.id}>
