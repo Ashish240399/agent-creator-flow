@@ -24,7 +24,15 @@ test("model nodes must use the workspace's own key by default", async (t) => {
   assert.ok(createChatModel({ config: { provider: "openai", credentialId: "mine" }, credentials: { mine: { provider: "openai", apiKey: "sk-user" } }, maxTokens: 100 }));
 });
 
-test("the server key is only a fallback when ALLOW_SERVER_MODEL_KEYS=true", (t) => {
-  withEnv(t, { ALLOW_SERVER_MODEL_KEYS: "true", OPENAI_API_KEY: "sk-server" });
+test("the server key is only a fallback in development with ALLOW_SERVER_MODEL_KEYS=true", (t) => {
+  withEnv(t, { ALLOW_SERVER_MODEL_KEYS: "true", OPENAI_API_KEY: "sk-server", NODE_ENV: "development", VERCEL: undefined });
   assert.ok(createChatModel({ config: { provider: "openai" }, credentials: {}, maxTokens: 100 }));
+});
+
+test("production never uses the server's model key, even with ALLOW_SERVER_MODEL_KEYS=true", (t) => {
+  withEnv(t, { ALLOW_SERVER_MODEL_KEYS: "true", OPENAI_API_KEY: "sk-server", NODE_ENV: "production", VERCEL: undefined });
+  assert.throws(() => createChatModel({ config: { provider: "openai" }, credentials: {}, maxTokens: 100 }), /Add your own OpenAI API key/);
+  process.env.NODE_ENV = "development";
+  process.env.VERCEL = "1";
+  assert.throws(() => createChatModel({ config: { provider: "openai" }, credentials: {}, maxTokens: 100 }), /Add your own OpenAI API key/);
 });
