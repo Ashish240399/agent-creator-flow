@@ -8,6 +8,7 @@ import { z } from "zod";
 import { AppError } from "@/lib/server/errors";
 import { getDatabase } from "@/lib/server/mongo";
 import { limitedResponseText, remoteUrl, safeRemoteFetch } from "@/lib/server/safe-outbound";
+import { resolveWorkspaceVariables } from "@/lib/server/workspace-resources";
 
 const propertySchema = z.object({
   name: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/).max(60),
@@ -55,6 +56,34 @@ function validateToolInput(input: ToolInput) {
   }
 }
 
+/** Header variable names a tool uses, such as API_AUTH in {{ $vars.API_AUTH }}. */
+export function toolHeaderVariables(tool: Pick<WorkspaceTool, "headers">): Set<string> {
+  const names = new Set<string>();
+  for (const token of Object.values(tool.headers)) {
+    const match = /^\{\{\s*\$vars\.([A-Za-z][A-Za-z0-9_]*)\s*\}\}$/.exec(token);
+    if (match) names.add(match[1]);
+  }
+  return names;
+}
+
+/** Selected MCP actions must be ones the server currently lists; otherwise every flow using the tool would fail. */
+async function checkSelectedActions(workspaceId: string, input: ToolInput) {
+  if (input.kind !== "mcp" || !input.selectedTools.length) return;
+  const draft = { ...input, id: "draft", workspaceId, createdAt: new Date(), updatedAt: new Date() } as WorkspaceTool;
+  let available: AvailableAction[];
+  try {
+    available = await discoverMcpActions(draft, await resolveWorkspaceVariables(workspaceId, toolHeaderVariables(input)));
+  } catch (error) {
+    const reason = error instanceof AppError ? error.message : "the server could not be reached";
+    throw new AppError(`Could not check the selected actions against the MCP server: ${reason}. Save with no actions selected, or try again when the server is reachable.`, 502);
+  }
+  const names = new Set(available.map((action) => action.name));
+  const unknown = input.selectedTools.filter((name) => !names.has(name));
+  if (unknown.length) {
+    throw new AppError(`The MCP server does not list ${unknown.join(", ")}. Discover actions again and choose from: ${[...names].slice(0, 20).join(", ") || "none"}`, 400);
+  }
+}
+
 function duplicate(error: unknown): boolean { return typeof error === "object" && error !== null && "code" in error && error.code === 11000; }
 
 export async function listWorkspaceTools(workspaceId: string): Promise<WorkspaceTool[]> {
@@ -69,6 +98,7 @@ export async function getWorkspaceTool(workspaceId: string, id: string): Promise
 
 export async function createWorkspaceTool(workspaceId: string, input: ToolInput): Promise<WorkspaceTool> {
   validateToolInput(input);
+  await checkSelectedActions(workspaceId, input);
   const now = new Date();
   const record: WorkspaceTool = { ...input, id: randomUUID(), workspaceId, createdAt: now, updatedAt: now };
   try { await (await collection()).insertOne(record); }
@@ -78,6 +108,7 @@ export async function createWorkspaceTool(workspaceId: string, input: ToolInput)
 
 export async function updateWorkspaceTool(workspaceId: string, id: string, input: ToolInput): Promise<WorkspaceTool> {
   validateToolInput(input);
+  await checkSelectedActions(workspaceId, input);
   let result: WorkspaceTool | null;
   try { result = await (await collection()).findOneAndUpdate({ workspaceId, id }, { $set: { ...input, updatedAt: new Date() } }, { returnDocument: "after" }); }
   catch (error) { if (duplicate(error)) throw new AppError("A tool with this name already exists", 409); throw error; }

@@ -106,7 +106,8 @@ export async function prepareFlowRunResources(workspaceId: string, flowData: Flo
     } else {
       const discovered = await discoverMcpActions(tool, vars);
       const enabled = discovered.filter((action) => tool.selectedTools.includes(action.name));
-      if (enabled.length !== new Set(tool.selectedTools).size) throw new AppError(`An enabled action on MCP server ${tool.name} is unavailable`, 400);
+      const missing = tool.selectedTools.filter((name) => !discovered.some((action) => action.name === name));
+      if (missing.length) throw new AppError(`MCP server ${tool.name} no longer lists ${missing.join(", ")}. Open Tools, discover actions again and update the selection.`, 400);
       toolActions[tool.id] = enabled.map((action) => ({
         name: mcpActionName(tool.name, action.name),
         description: action.description || `${tool.name}: ${action.name}`,

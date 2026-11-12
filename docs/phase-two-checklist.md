@@ -82,3 +82,15 @@ Status key: **Done**, **Partial** (works, with a stated limit), **Deferred** (wi
 ## Not verifiable in the build environment
 
 The cloud session that built this could not reach MongoDB Atlas or the OpenAI API. Everything above is covered by type checks, unit tests with mocked models and storage, and a browser check of the canvas. Run the README walkthrough against a real cluster before signing off the gate.
+
+## Fixes from the first local test run
+
+A local run of 57 API checks found these problems. All are fixed, with regression tests in `test/phase-two-fixes.test.mjs`.
+
+| Problem | Fix |
+|---|---|
+| Small PDFs often failed with "Could not read this document" (PDF.js: "bad XRef entry"). | Replaced `pdf-parse` 1.1.1 (bundling PDF.js from 2017) with `unpdf`, which also repairs broken cross-reference tables. Errors now say why a file could not be read. |
+| Saving an MCP tool accepted action names the server no longer lists, which broke every flow using it. | Saving checks the selected actions against the server's current list. The runtime error names the missing actions. |
+| Structured output fields resolved to empty strings with OpenAI's Responses API. | OpenAI and Azure use tool calling for structured output. Results are normalised from objects, JSON text or content parts, and missing fields are reported. |
+| Re-processing a loader without options reset its splitter to defaults. | Settings left out of a re-process request keep the loader's saved values. |
+| Security: runtime variables could read any server environment variable, including secrets. | Runtime variables may only read names listed in `RUNTIME_VARIABLES_ALLOWED`. Server secrets and `NODE_`, `NEXT_`, `VERCEL`, `AWS_` names are always refused, also for variables saved earlier. |

@@ -4,7 +4,7 @@ import "server-only";
 // through the onCheckpoint hook so the engine can move into a worker process later.
 
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from "@langchain/core/messages";
-import { HTTP_CREDENTIAL_PROVIDERS } from "@/lib/agentflow/credential-types";
+import { HTTP_CREDENTIAL_PROVIDERS, modelProviderOf } from "@/lib/agentflow/credential-types";
 import { createChatModel, type EngineCredential } from "@/lib/agentflow/models";
 import {
   ANNOTATION_KINDS,
@@ -206,6 +206,24 @@ function isAbort(error: unknown): boolean {
   return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError" || /abort/i.test(error.message));
 }
 
+/**
+ * Turns a structured-output result into a plain object. Depending on the provider and API mode, LangChain can
+ * hand back the parsed object, a JSON string, a message, or the message's content parts.
+ */
+export function normalizeStructuredOutput(value: unknown): Record<string, unknown> {
+  let current: unknown = value;
+  if (typeof current === "object" && current !== null && !Array.isArray(current) && "content" in current && ("lc_kwargs" in current || "additional_kwargs" in current)) {
+    current = (current as { content: unknown }).content;
+  }
+  if (Array.isArray(current)) current = textFromChunk(current);
+  if (typeof current === "string") {
+    const trimmed = current.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    try { current = JSON.parse(trimmed); } catch { throw new AppError("The model returned text that is not valid JSON", 502); }
+  }
+  if (typeof current !== "object" || current === null || Array.isArray(current)) throw new AppError("The model did not return a JSON object", 502);
+  return current as Record<string, unknown>;
+}
+
 type ModelResult = { text: string; sources: NonNullable<AgentflowEvent["sources"]>; usedTools: string[] };
 
 function chunkSources(chunks: RetrievedChunk[]): NonNullable<AgentflowEvent["sources"]> {
@@ -258,8 +276,15 @@ async function callModel(
   const fields = kind === "llm" ? structuredFields(config.structuredOutput) : [];
   if (fields.length) {
     try {
-      const structured = model.withStructuredOutput(structuredOutputSchema(fields), { name: "structured_output" });
-      const value = await structured.invoke(messages, { signal });
+      const provider = modelProviderOf(config);
+      // Tool calling is parsed from tool_calls, which works the same with OpenAI's Responses API.
+      const structured = model.withStructuredOutput(structuredOutputSchema(fields), {
+        name: "structured_output",
+        ...(provider === "openai" || provider === "azureOpenai" ? { method: "functionCalling" as const } : {}),
+      });
+      const value = normalizeStructuredOutput(await structured.invoke(messages, { signal }));
+      const missing = fields.filter((field) => !(field.key in value)).map((field) => field.key);
+      if (missing.length) throw new AppError(`The model's JSON is missing: ${missing.join(", ")}`, 502);
       const text = JSON.stringify(value);
       onToken?.(text);
       return { text, sources, usedTools: [] };

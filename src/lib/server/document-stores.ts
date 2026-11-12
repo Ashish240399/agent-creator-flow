@@ -5,6 +5,7 @@ import { load as loadHtml } from "cheerio";
 import { OpenAIEmbeddings } from "@langchain/openai";
 import mammoth from "mammoth";
 import { GridFSBucket, ObjectId } from "mongodb";
+import { extractText as extractPdfText, getDocumentProxy } from "unpdf";
 import { z } from "zod";
 import { loaderOptionsSchema, STORAGE_LIMIT_BYTES, type LoaderOptions, type LoaderType, type StoreStatus, type UpsertCounts } from "@/lib/agentflow/document-config";
 import { buildChunks, chunkHash, planRecords, type ProcessedChunk } from "@/lib/agentflow/document-processing";
@@ -169,12 +170,19 @@ export async function deleteDocumentStore(workspaceId: string, id: string): Prom
   await stores.deleteOne({ workspaceId, id });
 }
 
-async function extractFileText(buffer: Buffer, name: string, mimeType: string): Promise<string> {
+export async function extractFileText(buffer: Buffer, name: string, mimeType: string): Promise<string> {
   const extension = name.toLowerCase().split(".").pop();
   if (extension === "pdf" && ["application/pdf", "application/octet-stream", ""].includes(mimeType) && buffer.subarray(0, 5).toString("ascii") === "%PDF-") {
-    // Import the library implementation directly: its package entrypoint loads sample files in debug mode.
-    const parsePdf = require("pdf-parse/lib/pdf-parse.js") as (data: Buffer) => Promise<{ text: string }>;
-    return (await parsePdf(buffer)).text;
+    // PDF.js takes ownership of the bytes it is given, so pass a private copy.
+    let pdf: Awaited<ReturnType<typeof getDocumentProxy>>;
+    try { pdf = await getDocumentProxy(new Uint8Array(buffer)); }
+    catch (error) { throw new AppError(`Could not read this PDF${error instanceof Error && error.message ? `: ${error.message.slice(0, 200)}` : ""}`, 400); }
+    try {
+      const { text } = await extractPdfText(pdf, { mergePages: false });
+      return text.join("\n\n");
+    } finally {
+      await (pdf as unknown as { destroy?: () => Promise<void> }).destroy?.().catch(() => undefined);
+    }
   }
   if (extension === "docx" && ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/octet-stream", ""].includes(mimeType)) {
     return (await mammoth.extractRawText({ buffer })).value;
@@ -213,7 +221,8 @@ async function loadSource(loader: LoaderType, source: LoaderSource & { buffer?: 
     }
   } catch (error) {
     if (error instanceof AppError) throw error;
-    throw new AppError("Could not read this document", 400);
+    console.error("Document loader failed", { loader, name: source.name, error });
+    throw new AppError(`Could not read this document${error instanceof Error && error.message ? `: ${error.message.slice(0, 200)}` : ""}`, 400);
   }
   if (html && options.splitter.type !== "htmlToMarkdown") {
     const $ = loadHtml(text);
@@ -321,9 +330,11 @@ async function readSourceFile(fileId: string): Promise<Buffer> {
 export async function processLoader(workspaceId: string, storeId: string, input: LoaderInput | undefined, rawOptions: unknown, documentId?: string, action: UpsertHistoryEntry["action"] = "process"): Promise<{ document: StoreDocument; counts: UpsertCounts }> {
   const store = await getDocumentStore(workspaceId, storeId);
   const { documents } = await collections();
-  const options = loaderOptionsSchema.parse(rawOptions ?? {});
   const existing = documentId ? await documents.findOne({ workspaceId, storeId, id: documentId }) : null;
   if (documentId && !existing) throw new AppError("Document not found", 404);
+  // Settings left out of a re-process request keep the loader's saved values.
+  const supplied = typeof rawOptions === "object" && rawOptions !== null && !Array.isArray(rawOptions) ? rawOptions as Record<string, unknown> : {};
+  const options = loaderOptionsSchema.parse({ ...(existing?.options ?? {}), ...Object.fromEntries(Object.entries(supplied).filter(([, value]) => value !== undefined)) });
   if (!input && !existing) throw new AppError("Choose a file, page or text to load", 400);
 
   let name: string; let mimeType: string; let size: number; let buffer: Buffer | undefined; let source: LoaderSource; let loader: LoaderType;

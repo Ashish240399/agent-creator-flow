@@ -121,6 +121,29 @@ export type WorkspaceVariable = {
 
 let resourceIndexes: Promise<void> | undefined;
 
+/** Server settings that a runtime variable may never read, even if an admin lists them. */
+const PROTECTED_ENV_NAMES = new Set([
+  "MONGODB_URI", "MONGODB_DB", "APP_SESSION_SECRET", "CREDENTIALS_ENCRYPTION_KEY",
+  "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "OUTBOUND_ALLOWED_HOSTS", "RUNTIME_VARIABLES_ALLOWED",
+]);
+const PROTECTED_ENV_PREFIXES = ["NODE_", "NEXT_", "VERCEL", "AWS_", "npm_", "__NEXT"];
+
+/**
+ * Runtime variables read the server environment, so every workspace could otherwise read the server's own secrets.
+ * Only names the admin lists in RUNTIME_VARIABLES_ALLOWED (comma-separated, exact) are readable.
+ */
+export function runtimeVariableAllowed(name: string): boolean {
+  if (PROTECTED_ENV_NAMES.has(name) || PROTECTED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix))) return false;
+  const allowed = (process.env.RUNTIME_VARIABLES_ALLOWED ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+  return allowed.includes(name);
+}
+
+function assertRuntimeVariableAllowed(name: string) {
+  if (!runtimeVariableAllowed(name)) {
+    throw new AppError(`Runtime variable ${name} is not allowed. Ask the server admin to add it to RUNTIME_VARIABLES_ALLOWED, or use a static variable.`, 403);
+  }
+}
+
 function encryptionKey(): Buffer {
   const secret = requireEnvironment("CREDENTIALS_ENCRYPTION_KEY");
   if (secret.length < 32) {
@@ -274,6 +297,7 @@ export async function createVariable(
   workspaceId: string,
   input: z.infer<typeof variableCreateSchema>,
 ): Promise<WorkspaceVariable> {
+  if (input.type === "runtime") assertRuntimeVariableAllowed(input.name);
   const now = new Date();
   const record: VariableRecord = {
     id: randomUUID(),
@@ -301,6 +325,7 @@ export async function updateVariable(
   id: string,
   input: z.infer<typeof variableUpdateSchema>,
 ): Promise<WorkspaceVariable> {
+  if (input.type === "runtime") assertRuntimeVariableAllowed(input.name);
   const { variables } = await collections();
   const current = await variables.findOne({ workspaceId, id });
   if (!current) throw new AppError("Variable not found", 404);
@@ -358,6 +383,8 @@ export async function resolveWorkspaceVariables(
       result[record.name] = record.encryptedValue ? decrypt(record.encryptedValue) : "";
       continue;
     }
+    // Checked again here so variables saved before the allowlist existed cannot read protected values.
+    assertRuntimeVariableAllowed(record.name);
     const value = process.env[record.name];
     if (value === undefined) throw new AppError(`Runtime variable ${record.name} is not configured on the server`, 503);
     result[record.name] = value;
