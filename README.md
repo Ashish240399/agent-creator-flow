@@ -1,4 +1,4 @@
-# Agent Builder
+# Agent Creator
 
 A clean-room visual agent builder based on the attached Flowise-equivalent PRD. The workspace includes an Agentflow canvas, streamed test chat, prediction API, credentials, variables, document stores, and remote tools.
 
@@ -6,7 +6,7 @@ A clean-room visual agent builder based on the attached Flowise-equivalent PRD. 
 
 1. Use Node.js 20 or newer.
 2. Run `npm ci`.
-3. Copy `.env.example` to `.env.local`, add the MongoDB URI, and set `APP_SESSION_SECRET` and `CREDENTIALS_ENCRYPTION_KEY` to independent random values with at least 32 characters. `OPENAI_API_KEY` remains an optional server-wide fallback; workspace OpenAI credentials can be configured in Credentials and Variables. For remote HTTP and MCP tools, set `OUTBOUND_ALLOWED_HOSTS` to an exact comma-separated list of public HTTPS hostnames you trust, for example `api.example.com,mcp.example.com`.
+3. Copy `.env.example` to `.env.local`, add the MongoDB URI, and set `APP_SESSION_SECRET` and `CREDENTIALS_ENCRYPTION_KEY` to independent random values with at least 32 characters. Each user adds their own model API keys in Credentials; the app does not spend a shared key. For local testing only, `ALLOW_SERVER_MODEL_KEYS=true` under `npm run dev` lets nodes without a key fall back to the server's `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GOOGLE_API_KEY`. Production builds and Vercel deployments never use the server's keys, whatever this setting says. For remote HTTP and MCP tools, set `OUTBOUND_ALLOWED_HOSTS` to an exact comma-separated list of public HTTPS hostnames you trust, for example `api.example.com,mcp.example.com`.
 4. Run `npm run dev`.
 
 The interface uses Tailwind CSS v4 with shadcn/ui components in `src/components/ui`. The theme follows your device setting by default; use the toolbar switch to choose light or dark mode, and the app remembers that choice.
@@ -17,7 +17,7 @@ Environment values are server-only. Never commit `.env.local` or provider secret
 
 Phase 2 coverage against the PRD, item by item, is in [docs/phase-two-checklist.md](docs/phase-two-checklist.md).
 
-**Credentials.** Add OpenAI, Azure OpenAI, Anthropic or Google Generative AI keys for model nodes, and bearer, basic or API-key-header credentials for HTTP nodes. Values are encrypted with `CREDENTIALS_ENCRYPTION_KEY` and never returned. `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and `GOOGLE_API_KEY` are optional server-wide fallbacks.
+**Credentials.** Add OpenAI, Azure OpenAI, Anthropic or Google Generative AI keys for model nodes, and bearer, basic or API-key-header credentials for HTTP nodes. Values are encrypted with `CREDENTIALS_ENCRYPTION_KEY` and never returned. Every model node and every semantic document store must use the workspace's own key; new nodes pick it automatically. Server keys are used only in development with `ALLOW_SERVER_MODEL_KEYS=true`, never in production.
 
 **Document stores.** Add loaders from a file (PDF, DOCX, TXT, MD, CSV, JSON, JSONL, HTML up to 5 MB), a web page, or pasted text. Choose a splitter (recursive, character, token, Markdown, code, HTML to Markdown), add metadata, preview chunks, then process. A record manager stores a hash per chunk, so re-processing skips unchanged chunks and reports added, skipped and deleted counts. Chunks can be edited, added or deleted by hand. Source files are kept in GridFS so **Refresh all** can re-run every loader. Semantic stores use OpenAI `text-embedding-3-small` and create an Atlas Vector Search index named `document_chunks_vector` on `document_chunks`. Atlas builds that index asynchronously, so text ranking is used until it is ready. With a local MongoDB server, turn semantic search off. Attach stores to Agent nodes (as context, or as a `search_knowledge` tool) or to Retriever nodes. Programmatic upserts use `POST /api/v1/document-store/upsert/{storeId}` and `POST /api/v1/document-store/refresh/{storeId}`; each loader's **View API** button shows the request.
 
@@ -27,7 +27,21 @@ Phase 2 coverage against the PRD, item by item, is in [docs/phase-two-checklist.
 
 Run `npm test`, `npm run typecheck`, and `npm run build` before reviewing a branch.
 
-### Phase 2 acceptance walkthrough
+## Using a flow from your app
+
+Phase 3 progress is tracked in [docs/phase-three-checklist.md](docs/phase-three-checklist.md).
+
+Every saved flow is callable at `POST /api/v1/prediction/{flowId}`. Open a flow's **Configuration** (sliders icon in the top bar) to choose who can call it:
+
+- **API key:** create keys in Resources → API keys (each is shown once), then assign one to the flow. Callers send `Authorization: Bearer <key>`.
+- **Make public:** without a key, outside callers are refused unless the flow is public. Your own test chat always works.
+- **Allowed domains:** browser requests from other sites get 403. Use this to protect a widget, since a page can't keep a key secret.
+- **Rate limit:** messages per window per caller IP. Set `TRUSTED_PROXY_COUNT` (1 on Vercel) so the real caller IP is used.
+- **Overrides:** off by default; allow start state, specific variables, or node parameters that callers may change through `overrideConfig`.
+
+The **Use in your app** tab gives cURL, JavaScript and Python snippets for the flow.
+
+
 
 1. Start the app with MongoDB, a usable OpenAI API key or workspace credential, `CREDENTIALS_ENCRYPTION_KEY`, and the exact public hostnames for the two remote tools in `OUTBOUND_ALLOWED_HOSTS`.
 2. In **Document stores**, create a store and add a PDF loader. Use **Preview chunks** to check the split, then **Process and upsert**. For a MongoDB server without Atlas Vector Search, turn off semantic search when creating the store. Confirm that **Retrieval query** returns a passage from the PDF.

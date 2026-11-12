@@ -6,7 +6,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 export const metadata: Metadata = {
-  title: "Agent Studio | Visual agent builder",
+  title: "Agent Creator | Visual agent builder",
   description: "Build, test, and run AI agents with a visual Agentflow canvas.",
 };
 

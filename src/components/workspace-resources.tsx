@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowLeft, Check, KeyRound, LoaderCircle, Pencil, Plus, Trash2, Variable } from "lucide-react";
+import { ArrowLeft, Check, KeyRound, KeySquare, LoaderCircle, Pencil, Plus, Trash2, Variable } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { ApiKeysPanel } from "@/components/api-keys-panel";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -69,6 +70,13 @@ export function WorkspaceResources() {
   }, []);
 
   useEffect(() => { void loadResources(); }, [loadResources]);
+  // Open a tab from a link such as /workspace/resources?tab=apikeys.
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab === "credentials" || tab === "variables" || tab === "apikeys") setActiveTab(tab);
+  }, []);
+  const showError = useCallback((message: string) => { setNotice(""); setError(message); }, []);
+  const showNotice = useCallback((message: string) => { setError(""); setNotice(message); }, []);
 
   const resetCredentialForm = () => {
     setCredentialId(null);
@@ -186,7 +194,7 @@ export function WorkspaceResources() {
             <Button aria-label="Back to Agentflow" onClick={() => router.push("/")} size="icon" type="button" variant="ghost"><ArrowLeft aria-hidden="true" /></Button>
             <div>
               <p className="text-[10px] font-semibold tracking-[0.14em] text-muted-foreground">WORKSPACE</p>
-              <h1 className="mt-1 text-xl font-semibold tracking-tight">Credentials and variables</h1>
+              <h1 className="mt-1 text-xl font-semibold tracking-tight">Credentials, variables and API keys</h1>
             </div>
           </div>
           <ThemeToggle />
@@ -204,9 +212,10 @@ export function WorkspaceResources() {
           </section>
         ) : (
           <Tabs className="mt-6 flex-1" onValueChange={setActiveTab} value={activeTab}>
-            <TabsList aria-label="Workspace resources" className="grid h-10 w-full max-w-md grid-cols-2">
+            <TabsList aria-label="Workspace resources" className="grid h-10 w-full max-w-lg grid-cols-3">
               <TabsTrigger className="gap-2" value="credentials"><KeyRound aria-hidden="true" />Credentials</TabsTrigger>
               <TabsTrigger className="gap-2" value="variables"><Variable aria-hidden="true" />Variables</TabsTrigger>
+              <TabsTrigger className="gap-2" value="apikeys"><KeySquare aria-hidden="true" />API keys</TabsTrigger>
             </TabsList>
 
             <TabsContent className="mt-5" value="credentials">
@@ -292,6 +301,9 @@ export function WorkspaceResources() {
                   </div>
                 </form>
               </div>
+            </TabsContent>
+            <TabsContent className="mt-5" value="apikeys">
+              <ApiKeysPanel onError={showError} onNotice={showNotice} />
             </TabsContent>
           </Tabs>
         )}

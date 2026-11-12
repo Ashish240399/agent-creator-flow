@@ -9,6 +9,9 @@ import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { AzureChatOpenAI, ChatOpenAI } from "@langchain/openai";
 import { MODEL_PROVIDERS, modelProviderOf, type ModelProvider } from "@/lib/agentflow/credential-types";
 import { AppError } from "@/lib/server/errors";
+import { serverModelKeysAllowed } from "@/lib/server/model-keys";
+
+export { serverModelKeysAllowed };
 
 export type EngineCredential = { provider: string; apiKey: string; fields?: Record<string, string> };
 
@@ -38,9 +41,9 @@ function resolveKey(provider: ModelProvider, config: Record<string, unknown>, cr
   if (credentialId && !credential) throw new AppError("The selected workspace credential is unavailable", 400);
   if (credential && credential.provider !== provider) throw new AppError(`This model node requires a ${label} credential`, 400);
   const envKey = MODEL_PROVIDERS.find((item) => item.id === provider)?.envKey;
-  const apiKey = credential?.apiKey || (envKey ? process.env[envKey]?.trim() : undefined);
+  const apiKey = credential?.apiKey || (envKey && serverModelKeysAllowed() ? process.env[envKey]?.trim() : undefined);
   if (!apiKey) {
-    throw new AppError(envKey ? `Select a ${label} credential or set ${envKey} on the server` : `Select a ${label} credential`, 503);
+    throw new AppError(`Add your own ${label} API key in Credentials, then select it on this node`, 400);
   }
   return { apiKey, fields: credential?.fields ?? {} };
 }
