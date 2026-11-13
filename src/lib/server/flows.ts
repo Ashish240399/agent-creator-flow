@@ -11,6 +11,8 @@ import { getDatabase } from "@/lib/server/mongo";
 export const flowInputSchema = z.object({
   name: z.string().trim().min(1).max(80),
   flowData: FlowDefinitionSchema,
+  kind: z.enum(["agentflow", "assistant"]).optional(),
+  description: z.string().trim().max(500).optional(),
 });
 
 let flowIndexes: Promise<void> | undefined;
@@ -46,6 +48,8 @@ export async function createFlow(
     id: randomUUID(),
     workspaceId,
     name: input.name,
+    ...(input.kind ? { kind: input.kind } : {}),
+    ...(input.description !== undefined ? { description: input.description } : {}),
     flowData: input.flowData,
     createdAt: now,
     updatedAt: now,
@@ -62,7 +66,8 @@ export async function updateFlow(
   const collection = await flowCollection();
   const result = await collection.findOneAndUpdate(
     { workspaceId, id: flowId },
-    { $set: { name: input.name, flowData: input.flowData, updatedAt: new Date() } },
+    // The canvas does not send kind or description, so they keep their stored values.
+    { $set: { name: input.name, flowData: input.flowData, updatedAt: new Date(), ...(input.kind ? { kind: input.kind } : {}), ...(input.description !== undefined ? { description: input.description } : {}) } },
     { returnDocument: "after" },
   );
   if (!result) throw new AppError("Flow not found", 404);

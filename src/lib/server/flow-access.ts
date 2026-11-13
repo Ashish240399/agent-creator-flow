@@ -30,7 +30,7 @@ function corsHeadersFor(origin: string | null): Record<string, string> {
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
     "Access-Control-Max-Age": "600",
     Vary: "Origin",
   };
@@ -54,7 +54,8 @@ export async function authorizeFlowRequest(request: Request, flowId: string, opt
   }
 
   const origin = request.headers.get("origin");
-  const allowedOrigin = originAllowed(config, origin);
+  // The app's own pages (the public chatbot page) are always allowed; the list guards other sites.
+  const allowedOrigin = originAllowed(config, origin) || sameOrigin(request, origin);
   const corsHeaders = allowedOrigin ? corsHeadersFor(origin) : {};
 
   if (config.apiKeyId) {
@@ -78,6 +79,17 @@ export async function authorizeFlowRequest(request: Request, flowId: string, opt
   }
 
   return { flow, config, workspaceId: flow.workspaceId, internal: false, corsHeaders };
+}
+
+/** True when a browser request comes from this app's own host. Browsers always send the real Host. */
+export function sameOrigin(request: Request, origin: string | null): boolean {
+  if (!origin) return false;
+  try {
+    const host = request.headers.get("host") ?? new URL(request.url).host;
+    return new URL(origin).host.toLowerCase() === host.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 /** Answers a CORS preflight for a flow, allowing only origins on the flow's domain list. */

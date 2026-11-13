@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import type { AgentflowEvent, ChatHistoryItem } from "@/lib/agentflow/engine";
+import type { AgentflowEvent, ChatHistoryItem, PendingAction } from "@/lib/agentflow/engine";
 import { getDatabase } from "@/lib/server/mongo";
 
 export type ChatMessageRecord = {
@@ -15,6 +15,8 @@ export type ChatMessageRecord = {
   chatType: "INTERNAL" | "EXTERNAL";
   executionId?: string;
   agentFlowExecutedData?: AgentflowEvent[];
+  /** Set on an answer that paused for human input. */
+  action?: PendingAction;
   createdDate: Date;
 };
 

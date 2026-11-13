@@ -8,7 +8,7 @@ import type { AgentToolAction } from "@/lib/agentflow/engine";
 import { AppError } from "@/lib/server/errors";
 import { limitedResponseText, safeRemoteFetch } from "@/lib/server/safe-outbound";
 import { resolveCredentialSecrets, resolveWorkspaceVariables } from "@/lib/server/workspace-resources";
-import { callWorkspaceTool, customToolSchema, discoverMcpActions, getWorkspaceTool } from "@/lib/server/workspace-tools";
+import { callWorkspaceTool, codeVariableNames, customToolSchema, discoverMcpActions, getWorkspaceTool } from "@/lib/server/workspace-tools";
 
 /** Resolves only resources referenced by this flow, with workspace checks at every lookup. */
 export async function prepareFlowRunResources(workspaceId: string, flowData: FlowDefinition) {
@@ -26,10 +26,13 @@ export async function prepareFlowRunResources(workspaceId: string, flowData: Flo
     }
     if (kind === "tool" && typeof config.toolId === "string" && config.toolId) toolIds.add(config.toolId);
     for (const match of JSON.stringify(config).matchAll(/\{\{\s*\$vars\.([A-Za-z][A-Za-z0-9_]*)\s*\}\}/g)) variableNames.add(match[1]);
+    // Custom Function code reads $vars.NAME directly.
+    if (kind === "customFunction" && typeof config.code === "string") for (const name of codeVariableNames(config.code)) variableNames.add(name);
   }
   const tools = await Promise.all([...toolIds].filter((id) => !BUILT_IN_TOOL_IDS.has(id)).map((id) => getWorkspaceTool(workspaceId, id)));
   if (toolIds.has("__brave_search")) variableNames.add("BRAVE_API_KEY");
   for (const tool of tools) {
+    if (tool.kind === "javascript") for (const name of codeVariableNames(tool.code)) variableNames.add(name);
     for (const token of Object.values(tool.headers)) {
       const match = /^\{\{\s*\$vars\.([A-Za-z][A-Za-z0-9_]*)\s*\}\}$/.exec(token);
       if (match) variableNames.add(match[1]);
@@ -101,7 +104,7 @@ export async function prepareFlowRunResources(workspaceId: string, flowData: Flo
     }];
   }
   for (const tool of tools) {
-    if (tool.kind === "customHttp") {
+    if (tool.kind === "customHttp" || tool.kind === "javascript") {
       toolActions[tool.id] = [{ name: tool.name, description: tool.description, parameters: customToolSchema(tool), invoke: (args) => callWorkspaceTool(tool, undefined, args, vars) }];
     } else {
       const discovered = await discoverMcpActions(tool, vars);

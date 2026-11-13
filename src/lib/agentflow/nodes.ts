@@ -2,9 +2,17 @@
 
 import type { FlowDefinition, FlowEdge, FlowNode } from "@/lib/agentflow/types";
 
-export type NodeKind = "start" | "agent" | "llm" | "condition" | "conditionAgent" | "loop" | "executeFlow" | "directReply" | "customFunction" | "retriever" | "tool" | "http" | "iteration" | "stickyNote";
+export type NodeKind = "start" | "agent" | "llm" | "condition" | "conditionAgent" | "loop" | "executeFlow" | "directReply" | "customFunction" | "retriever" | "tool" | "http" | "iteration" | "humanInput" | "stickyNote";
 
-export const SUPPORTED_NODE_KINDS: NodeKind[] = ["start", "agent", "llm", "condition", "conditionAgent", "loop", "executeFlow", "directReply", "customFunction", "retriever", "tool", "http", "iteration", "stickyNote"];
+export const SUPPORTED_NODE_KINDS: NodeKind[] = ["start", "agent", "llm", "condition", "conditionAgent", "loop", "executeFlow", "directReply", "customFunction", "retriever", "tool", "http", "iteration", "humanInput", "stickyNote"];
+
+/** Source handles of a Human Input node. */
+export const PROCEED_HANDLE = "proceed";
+export const REJECT_HANDLE = "reject";
+
+/** Custom Function input variables become `$name` globals, so names must be identifiers. */
+export const CODE_VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,59}$/;
+const RESERVED_CODE_VARIABLES = new Set(["input", "vars", "flow", "iteration"]);
 
 /** Canvas-only node kinds that never execute. */
 export const ANNOTATION_KINDS = new Set<string>(["stickyNote"]);
@@ -110,6 +118,7 @@ export function canonicalNodeKind(node: Pick<FlowNode, "type" | "data">): string
   const normalized = raw.toLowerCase().replace(/[\s_-]/g, "");
   if (normalized.includes("start")) return "start";
   if (normalized.includes("stickynote")) return "stickyNote";
+  if (normalized.includes("humaninput")) return "humanInput";
   if (normalized.includes("iteration")) return "iteration";
   if (normalized.includes("conditionagent")) return "conditionAgent";
   if (normalized === "loop" || normalized.includes("loopagentflow")) return "loop";
@@ -358,7 +367,27 @@ export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">,
     }
 
     if (kind === "customFunction") {
-      issues.push({ nodeId: node.id, severity: "error", message: `${name}: custom code is disabled until a sandbox is configured.` });
+      if (!String(config.code ?? "").trim()) issues.push({ nodeId: node.id, severity: "error", message: `${name}: write the function code.` });
+      for (const item of keyValueList(config.inputVariables)) {
+        if (!CODE_VARIABLE_NAME.test(item.key) || RESERVED_CODE_VARIABLES.has(item.key)) {
+          issues.push({ nodeId: node.id, severity: "error", message: `${name}: input variable "${item.key}" must be a JavaScript name other than input, vars, flow or iteration.` });
+        }
+      }
+    }
+
+    if (kind === "humanInput") {
+      if (parentId) issues.push({ nodeId: node.id, severity: "error", message: `${name}: Human Input cannot sit inside an Iteration.` });
+      if (!outgoingEdges(edges, node.id).some((edge) => edge.sourceHandle === PROCEED_HANDLE)) {
+        issues.push({ nodeId: node.id, severity: "warning", message: `${name}: nothing is connected to Proceed, so the run ends after approval.` });
+      }
+    }
+
+    if (kind === "agent" && Array.isArray(config.approvalToolIds) && config.approvalToolIds.length) {
+      const selected = new Set(Array.isArray(config.toolIds) ? config.toolIds : []);
+      if (config.approvalToolIds.some((id) => !selected.has(id))) {
+        issues.push({ nodeId: node.id, severity: "warning", message: `${name}: a tool marked as needing approval is not selected, so it is ignored.` });
+      }
+      if (parentId) issues.push({ nodeId: node.id, severity: "error", message: `${name}: an Agent with tools that need approval cannot sit inside an Iteration.` });
     }
 
     if (kind === "condition") {

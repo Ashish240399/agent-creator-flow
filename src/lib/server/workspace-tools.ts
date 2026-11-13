@@ -7,6 +7,7 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { z } from "zod";
 import { AppError } from "@/lib/server/errors";
 import { getDatabase } from "@/lib/server/mongo";
+import { runSandboxedCode } from "@/lib/server/sandbox";
 import { limitedResponseText, remoteUrl, safeRemoteFetch } from "@/lib/server/safe-outbound";
 import { resolveWorkspaceVariables } from "@/lib/server/workspace-resources";
 
@@ -26,6 +27,8 @@ const baseSchema = z.object({
 export const toolInputSchema = z.discriminatedUnion("kind", [
   baseSchema.extend({ kind: z.literal("customHttp"), endpoint: z.string().url().max(2000), method: z.enum(["GET", "POST"]).default("POST"), headers: headerSchema, properties: z.array(propertySchema).max(20) }),
   baseSchema.extend({ kind: z.literal("mcp"), endpoint: z.string().url().max(2000), transport: z.enum(["streamableHttp", "sse"]).default("streamableHttp"), headers: headerSchema, selectedTools: z.array(z.string().min(1).max(120)).max(30).default([]) }),
+  // Runs in the QuickJS sandbox: no network, file or Node access. Inputs arrive as $args, variables as $vars.
+  baseSchema.extend({ kind: z.literal("javascript"), code: z.string().min(1).max(50_000), properties: z.array(propertySchema).max(20), headers: z.record(z.string(), z.string()).optional().transform((): Record<string, string> => ({})) }),
 ]);
 export type ToolInput = z.infer<typeof toolInputSchema>;
 export type WorkspaceTool = ToolInput & { id: string; workspaceId: string; createdAt: Date; updatedAt: Date };
@@ -43,8 +46,8 @@ async function collection() {
 }
 
 function validateToolInput(input: ToolInput) {
-  remoteUrl(input.endpoint);
-  if (input.kind === "customHttp") {
+  if (input.kind !== "javascript") remoteUrl(input.endpoint);
+  if (input.kind === "customHttp" || input.kind === "javascript") {
     const names = input.properties.map((property) => property.name);
     if (names.length !== new Set(names).size) throw new AppError("Tool input names must be unique", 400);
   }
@@ -137,8 +140,9 @@ function resolvedHeaders(tool: WorkspaceTool, vars: Record<string, string>): Rec
 }
 
 async function withMcpClient<T>(tool: WorkspaceTool, vars: Record<string, string>, callback: (client: Client) => Promise<T>): Promise<T> {
+  if (tool.kind !== "mcp") throw new AppError("This is not an MCP server", 400);
   const headers = resolvedHeaders(tool, vars);
-  const transport = tool.kind === "mcp" && tool.transport === "sse"
+  const transport = tool.transport === "sse"
     ? new SSEClientTransport(remoteUrl(tool.endpoint), {
       requestInit: { headers },
       eventSourceInit: { fetch: (url, init) => safeRemoteFetch(url, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers).entries()), ...headers } }) },
@@ -166,8 +170,13 @@ export async function discoverMcpActions(tool: WorkspaceTool, vars: Record<strin
   });
 }
 
+/** `$vars.NAME` references in JavaScript tool code, resolved before the code runs. */
+export function codeVariableNames(code: string): Set<string> {
+  return new Set([...code.matchAll(/\$vars\.([A-Za-z][A-Za-z0-9_]*)/g)].map((match) => match[1]));
+}
+
 export function customToolSchema(tool: WorkspaceTool): Record<string, unknown> {
-  if (tool.kind !== "customHttp") throw new AppError("This is not a custom HTTP tool", 400);
+  if (tool.kind !== "customHttp" && tool.kind !== "javascript") throw new AppError("This tool has no input table", 400);
   return {
     type: "object",
     properties: Object.fromEntries(tool.properties.map((property) => [property.name, { type: property.type === "date" ? "string" : property.type, description: property.description, ...(property.type === "date" ? { format: "date" } : {}) }])),
@@ -177,7 +186,7 @@ export function customToolSchema(tool: WorkspaceTool): Record<string, unknown> {
 }
 
 function validatedArguments(tool: WorkspaceTool, args: Record<string, unknown>): Record<string, unknown> {
-  if (tool.kind !== "customHttp") return args;
+  if (tool.kind !== "customHttp" && tool.kind !== "javascript") return args;
   const result: Record<string, unknown> = {};
   for (const property of tool.properties) {
     const value = args[property.name];
@@ -195,6 +204,12 @@ function validatedArguments(tool: WorkspaceTool, args: Record<string, unknown>):
 }
 
 export async function callWorkspaceTool(tool: WorkspaceTool, actionName: string | undefined, args: Record<string, unknown>, vars: Record<string, string>): Promise<string> {
+  if (tool.kind === "javascript") {
+    const input = validatedArguments(tool, args);
+    const allowed = codeVariableNames(tool.code);
+    const exposed = Object.fromEntries(Object.entries(vars).filter(([name]) => allowed.has(name)));
+    return (await runSandboxedCode(tool.code, { $args: input, $vars: exposed })).output;
+  }
   if (tool.kind === "customHttp") {
     const input = validatedArguments(tool, args);
     const url = remoteUrl(tool.endpoint);

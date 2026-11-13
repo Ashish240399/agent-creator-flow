@@ -30,7 +30,7 @@ type NodeSettingsProps = {
   node: CanvasNode;
   credentials: { id: string; name: string; provider: string }[];
   documentStores: { id: string; name: string; chunkCount: number }[];
-  tools: { id: string; name: string; kind: "customHttp" | "mcp"; selectedTools?: string[] }[];
+  tools: { id: string; name: string; kind: "customHttp" | "mcp" | "javascript"; selectedTools?: string[] }[];
   flows: { id: string; name: string }[];
   workspaceVariables: string[];
   /** Whether the server allows falling back to its own model keys. */
@@ -367,6 +367,17 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
   const number = (key: string, fallback: number) => (typeof config[key] === "number" ? (config[key] as number) : fallback);
   const selectedStores = Array.isArray(config.storeIds) ? config.storeIds.filter((id): id is string => typeof id === "string") : [];
   const selectedTools = Array.isArray(config.toolIds) ? config.toolIds.filter((id): id is string => typeof id === "string") : [];
+  const approvalTools = Array.isArray(config.approvalToolIds) ? config.approvalToolIds.filter((id): id is string => typeof id === "string") : [];
+  const toggleTool = (id: string, checked: boolean) => {
+    onConfigChange("toolIds", checked ? [...selectedTools, id] : selectedTools.filter((item) => item !== id));
+    if (!checked && approvalTools.includes(id)) onConfigChange("approvalToolIds", approvalTools.filter((item) => item !== id));
+  };
+  const approvalToggle = (id: string, label: string) => selectedTools.includes(id) && (
+    <label className="flex shrink-0 cursor-pointer items-center gap-1 text-[10px] text-muted-foreground" title="Pause the run and ask a person before this tool runs">
+      <input aria-label={`${label} needs approval`} checked={approvalTools.includes(id)} onChange={(event) => onConfigChange("approvalToolIds", event.target.checked ? [...approvalTools, id] : approvalTools.filter((item) => item !== id))} type="checkbox" />
+      Ask first
+    </label>
+  );
   const storePicker = (
     <div className="grid gap-2 px-4 pb-4">
       {documentStores.map((store) => (
@@ -444,15 +455,18 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
           <div className="grid gap-2 px-4 pb-4">
             {BUILT_IN_TOOLS.map((builtIn) => (
               <label className="flex cursor-pointer items-center gap-2 rounded-md border p-2 text-xs" key={builtIn.id}>
-                <input checked={selectedTools.includes(builtIn.id)} onChange={(event) => onConfigChange("toolIds", event.target.checked ? [...selectedTools, builtIn.id] : selectedTools.filter((id) => id !== builtIn.id))} type="checkbox" />
+                <input checked={selectedTools.includes(builtIn.id)} onChange={(event) => toggleTool(builtIn.id, event.target.checked)} type="checkbox" />
                 <span>{builtIn.label}</span><span className="ml-auto text-muted-foreground">{builtIn.detail}</span>
+                {approvalToggle(builtIn.id, builtIn.label)}
               </label>
             ))}
             {tools.map((tool) => <label className="flex cursor-pointer items-center gap-2 rounded-md border p-2 text-xs" key={tool.id}>
-              <input checked={selectedTools.includes(tool.id)} onChange={(event) => onConfigChange("toolIds", event.target.checked ? [...selectedTools, tool.id] : selectedTools.filter((id) => id !== tool.id))} type="checkbox" />
-              <span>{tool.name}</span><span className="ml-auto text-muted-foreground">{tool.kind === "mcp" ? "MCP" : "Custom HTTP"}</span>
+              <input checked={selectedTools.includes(tool.id)} onChange={(event) => toggleTool(tool.id, event.target.checked)} type="checkbox" />
+              <span>{tool.name}</span><span className="ml-auto text-muted-foreground">{tool.kind === "mcp" ? "MCP" : tool.kind === "javascript" ? "JavaScript" : "Custom HTTP"}</span>
+              {approvalToggle(tool.id, tool.name)}
             </label>)}
             {!tools.length && <p className="text-xs text-muted-foreground">Create custom or MCP tools in the Tools page.</p>}
+            {selectedTools.length > 0 && <p className="text-[11px] leading-relaxed text-muted-foreground"><strong className="font-medium">Ask first</strong> pauses the run before that tool runs. The person approves or rejects in the chat, or your app sends <code className="font-mono">humanInput</code>.</p>}
           </div>
           <Field hint="Each round is one model call that may run tools." id="agent-max-iterations" label="Maximum tool rounds"><Input id="agent-max-iterations" max={12} min={1} onChange={(event) => onConfigChange("maxIterations", Number(event.target.value))} type="number" value={number("maxIterations", 6)} /></Field>
         </>}
@@ -570,6 +584,42 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
       <p className="px-4 pb-4 text-[11px] leading-relaxed text-muted-foreground">
         Select this Iteration and add nodes from the palette, or drag a node onto it. Children read the current item with <code className="font-mono">{"{{ $iteration }}"}</code> (or a field, <code className="font-mono">{"{{ $iteration.name }}"}</code>) and its position with <code className="font-mono">{"{{ $iteration.index }}"}</code>. The output is a JSON array of each item&apos;s last result.
       </p>
+      <UpdateFlowState config={config} onConfigChange={onConfigChange} stateKeys={stateKeys} />
+    </>;
+  }
+
+  if (nodeType === "humanInput") {
+    return <>
+      <div className="mx-4 mb-4 grid gap-1 rounded-lg border border-pink-500/20 bg-pink-500/[0.05] p-3 text-xs">
+        <strong className="font-semibold">The run pauses here</strong>
+        <span className="leading-relaxed text-muted-foreground">The chat shows your message with two buttons. The run continues on the Proceed or Reject branch, even after a restart. Apps resume it by sending <code className="font-mono">humanInput</code> with the same chatId.</span>
+      </div>
+      <Field hint={chips("description")} id="human-description" label="Message to the person">
+        <Textarea className="min-h-24 resize-y" id="human-description" maxLength={4000} onChange={(event) => onConfigChange("description", event.target.value)} placeholder="Please review the draft before it is sent." value={text("description")} />
+      </Field>
+      <Field id="human-proceed" label="Proceed button"><Input id="human-proceed" maxLength={40} onChange={(event) => onConfigChange("proceedLabel", event.target.value)} placeholder="Proceed" value={text("proceedLabel")} /></Field>
+      <Field id="human-reject" label="Reject button"><Input id="human-reject" maxLength={40} onChange={(event) => onConfigChange("rejectLabel", event.target.value)} placeholder="Reject" value={text("rejectLabel")} /></Field>
+      <div className="flex items-center justify-between gap-3 px-4 pb-4">
+        <div className="grid gap-1">
+          <Label htmlFor="human-feedback">Allow feedback</Label>
+          <span className="text-[11px] text-muted-foreground">The person&apos;s note becomes this step&apos;s output.</span>
+        </div>
+        <Switch checked={config.enableFeedback !== false} id="human-feedback" onCheckedChange={(checked) => onConfigChange("enableFeedback", checked)} />
+      </div>
+      <UpdateFlowState config={config} onConfigChange={onConfigChange} stateKeys={stateKeys} />
+    </>;
+  }
+
+  if (nodeType === "customFunction") {
+    return <>
+      <SectionTitle>INPUT VARIABLES</SectionTitle>
+      <div className="grid gap-2 px-4 pb-4">
+        <KeyValueEditor addLabel="Add an input variable" idPrefix="code-inputs" items={rawKeyValues(config.inputVariables)} keyPlaceholder="name" onChange={(items) => onConfigChange("inputVariables", items)} valuePlaceholder="Text or {{ variable }}" />
+        <p className="text-[11px] leading-relaxed text-muted-foreground">Each variable is available in the code as <code className="font-mono">$name</code>, resolved before the code runs.</p>
+      </div>
+      <Field hint={<>The body of an async function. Return text, or a value to send as JSON. Available: <code className="font-mono">$input</code>, <code className="font-mono">$flow.state</code>, <code className="font-mono">$flow.sessionId</code>, <code className="font-mono">$vars.NAME</code>{insideIteration ? <>, <code className="font-mono">$iteration.item</code></> : null}. The sandbox has no network, file or Node access and stops after 2 seconds.</>} id="code-body" label="JavaScript">
+        <Textarea className="min-h-48 resize-y font-mono text-xs" id="code-body" maxLength={50_000} onChange={(event) => onConfigChange("code", event.target.value)} spellCheck={false} value={text("code")} />
+      </Field>
       <UpdateFlowState config={config} onConfigChange={onConfigChange} stateKeys={stateKeys} />
     </>;
   }

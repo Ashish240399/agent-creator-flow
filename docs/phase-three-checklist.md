@@ -30,13 +30,81 @@ PRD section 17 defines Phase 3 as: the API dialog, widget, SDKs, flow configurat
 | Chat type | Done | Messages from the test chat are `INTERNAL`; key or public calls are `EXTERNAL`. |
 | Prediction response | Done | Adds `sourceDocuments` and `usedTools` (JSON) and the matching stream events. |
 
-## Remaining Phase 3 work, in order
+## Slice 2: executions, human in the loop, widget, SDK, sandbox, MCP and assistants (done)
 
-1. **Executions screen (12.1):** list with filters and bulk delete; run detail with a node tree, inputs, outputs, state, tool calls, sources and timing; links from test-chat messages.
-2. **Human in the loop:** Human Input node and Require Human Input on agent tools; the run pauses as a checkpoint and returns `action`; `humanInput` on a later prediction resumes it, even after a restart. Plus `PUT /api/v1/chatmessage/abort/{flowId}/{chatId}`.
-3. **agentstudio widget (11.1):** dependency-free web component with popup and full-page modes, theming, streaming, sources, feedback, starter prompts and approval buttons. Also a public chatbot page at `/chatbot/{flowId}`.
-4. **TypeScript SDK:** `createPrediction()` returning a promise, or an async iterator when streaming.
-5. **Sandbox:** QuickJS for Custom Function and JavaScript custom tools.
-6. **Flow as MCP server (8.5)**, using a flow's API key.
-7. **Assistant builder (5.1).**
-8. **Gate test** and this checklist updated.
+| Item | Status | Notes |
+|---|---|---|
+| Executions screen (12.1) | Done | Workspace → Executions (history icon). Filter by flow, state, session ID and date range; page through results; select rows and bulk delete. A run's detail shows a node tree (Iteration children grouped by item) with each step's input, output, flow state, tool calls with arguments and results, sources, timing and errors. Test-chat runs link to their execution. APIs: `GET/DELETE /api/executions`, `GET/DELETE /api/executions/{id}`. Tool-call arguments are recorded for runs from now on; older runs show tool names only. |
+| Human Input node | Done | Pauses the run with a message and two buttons (labels editable), with optional feedback. The run continues on the Proceed or Reject branch; feedback becomes the step's output. |
+| Require approval on agent tools | Done | Agent → Tools → **Ask first** per tool. The run pauses before that tool runs and lists the calls; Reject tells the model the call was refused (with the feedback) and the tool never runs. Other tools in the same round still run. |
+| Pause and resume | Done | A paused run's response has `action` and the execution is `WAITING`. Its checkpoint (step outputs, state, loop counts and, for an Agent, the stored model messages) is saved with the execution, together with the flow as it ran. A later prediction with the same `chatId` and `humanInput: { type, feedback?, actionId? }` claims it atomically and continues, in any instance, after a restart, and even if the flow was edited since. A stale `actionId` or a second answer gets 409. Tested across a real server restart. |
+| Abort (`PUT /api/v1/chatmessage/abort/{flowId}/{chatId}`) | Done | Same access rules as prediction. Stops a running flow (at once on the same instance; another instance sees a flag within about 1.5 seconds) and ends a run waiting for input. The test chat's stop button and the widget call it. |
+| agentstudio widget (11.1) | Done | `public/agentstudio.js`, no dependencies: `<agentstudio-chatbot flow-id="…">` or `AgentStudio.init({ … })`. Popup bubble or full-page mode; colour, title, welcome message, placeholder, light/dark/auto and left/right position; streaming; sources; thumbs feedback; starter prompts; approval buttons with feedback; stop; new conversation; the conversation survives a reload. Defaults come from Configuration → Chat via `GET /api/v1/public-chatbotConfig/{flowId}` (same access rules). The embed code is in Configuration → Use in your app. Answers are shown as plain text; Markdown is not rendered yet. |
+| Public chatbot page | Done | `/chatbot/{flowId}` for public flows without a key (and for the owner). A key-protected flow can only be embedded with its key. The app's own origin is always allowed, so the page works with an allowed-domains list. |
+| TypeScript SDK | Done | `packages/sdk` (`agent-creator-sdk`, not yet published to npm). `createPrediction()` resolves to the answer, or with `streaming: true` to an async iterator of events; also `abort()`, `sendFeedback()` and `collectText()`. Errors are `AgentCreatorError` with the HTTP status. |
+| Sandbox | Done | QuickJS compiled to WebAssembly (`quickjs-emscripten`). A fresh VM per run, no Node, file or network access, 2 second limit and 32 MB memory. **Custom Function** gets `$input`, `$flow`, `$vars`, `$iteration` and its own input variables; **JavaScript tools** (new tool type) get `$args` and the `$vars` they name. Code may use `await` on its own promises. `next.config.ts` keeps the `.wasm` file out of the bundle and ships it with the functions. |
+| Flow as MCP server (8.5) | Done | `POST /api/v1/mcp/{flowId}`, streamable HTTP, stateless. One tool, `ask_<flow name>`, takes `question`, `chatId`, `sessionId` and `humanInput`, so paused runs can be answered through MCP too. Only the flow's own API key is accepted; a flow without a key cannot be served. The rate limit applies; allowed domains do not, since MCP clients are not browsers. Client config is in Configuration → Use in your app. |
+| Assistant builder (5.1) | Done | Workspace → Assistants. A form for one Agent (name, description, model and key, instructions, knowledge, tools with approvals, memory, conversation starters) with a live chat beside it. An assistant is an ordinary flow (Start → Agent, `kind: "assistant"`), so the API, widget, MCP and Executions work the same. **Open on canvas** adds more steps; after that the form shows it as canvas-only. |
+| Gate | Passed | See below. |
+
+**Limits worth knowing.** Human Input and tools that need approval cannot run inside an Iteration or a subflow; validation flags this. When a flow has allowed domains, requests without an `Origin` header are refused (slice 1 behaviour), so a server resuming runs through the API must send an allowed `Origin` or the flow must have no domain list.
+
+## Gate test
+
+`npm run gate` (`scripts/gate-test.mjs`) runs against a live server and needs no model key: the flow is Start → Custom Function → Human Input → Direct Reply. It creates a throwaway account, so point `GATE_APP_URL` at a test deployment. It checks, from an external page origin (`GATE_PAGE_ORIGIN`): the widget script is served; CORS preflight only for the allowed page; widget config needs the key and the domain; wrong or missing keys get 401; the streamed widget request pauses with `action` after the sandboxed code ran; the run is `WAITING` in Executions; a stale action ID gets 409; `humanInput` through the API resumes it on the right branch; a second answer gets 409; the execution finished with every step; abort ends a waiting run; and the MCP endpoint lists and runs the flow, including resuming through MCP. `--pause-only file` and `--resume file` split the run so the server can be restarted in between.
+
+Result on 2026-11-13 against a production build (`next start`) with a fresh MongoDB: all 14 checks passed, and a run paused before a full server restart resumed after it (4 of 4 resume checks). The real `agentstudio.js` was also driven in jsdom on a page at another origin: it loaded the flow's settings, streamed an answer that paused with Send and Discard buttons, resumed on Send with feedback, saved a thumbs up, kept the conversation for a reload, and showed the refusal message on a page whose domain was not allowed. That jsdom check is not in the repository, and no real browser was available, so the widget still needs a manual look in Chrome, Safari and Firefox.
+
+## Start here next
+
+Status on 2026-11-13: all Phase 3 features are built and the automated gate passes. The work is **not committed yet** (it sits uncommitted on `dev`). Commit it on a feature branch first, then work through the lists below in order.
+
+### 1. Still to test (manual, in a real browser)
+
+None of these have been clicked through in a browser yet. Use `npm run dev` with MongoDB and your own model key.
+
+| # | What to test | How | Pass when |
+|---|---|---|---|
+| T1 | Human Input on the canvas | Add Start → LLM → Human Input; connect Proceed and Reject to two Direct Replies. Send a message in the test chat. | The node shows Proceed and Reject handles; the chat shows the message with two buttons and a feedback box; each button continues on its branch; the node dot turns pink while waiting. |
+| T2 | Tool approval with a real model | On an Agent, select Calculator and tick **Ask first**. Ask "What is 17 × 23?". Try Approve, then a new chat with Reject and feedback. | The run pauses and lists `calculator(...)`; Approve gives the answer; Reject never runs the tool and the agent says it did not. |
+| T3 | Custom Function and JavaScript tools | Add a Custom Function that uses `$input`, `$flow.state` and an input variable. Create a JavaScript tool on the Tools page, run **Test call**, then attach it to an Agent. | Output is correct; an infinite loop fails after about 2 seconds with a clear message. |
+| T4 | Executions screen | Open Executions from the left nav and from a test-chat message's "execution" link. Try every filter, paging, bulk delete and a run that used an Iteration. | Filters narrow the list; the detail shows input, output, state, tool calls, sources and timing; Iteration children are grouped by item. |
+| T5 | Stop | Send a long request and press stop in the test chat and in the widget. | The run ends as Stopped in Executions. |
+| T6 | Widget in real browsers | Make a plain HTML page on another port that embeds the widget (popup and full mode); add that origin to Allowed domains. Test in Chrome, Safari and Firefox, on desktop and a phone-width window, in light and dark mode. | Bubble opens and closes (Escape too); answers stream; sources, thumbs and approval buttons work; reload keeps the conversation; "new conversation" clears it; an unlisted origin shows the refusal message. |
+| T7 | Public chatbot page | Make a flow public with no key and open `/chatbot/{flowId}` in a private window. Then assign a key. | Works while public; shows "not available" once a key is assigned. |
+| T8 | Configuration dialog | Chat tab: title, colour, welcome text, placeholder. Use in your app: each of the six snippet tabs. | Widget picks up the settings; copied snippets run as written (try the SDK and MCP ones). |
+| T9 | MCP from a real client | Add the MCP snippet to Claude Desktop, Claude Code or the MCP Inspector, with the flow's key. | The client lists `ask_<flow name>`, gets answers, and can answer a paused run with `humanInput`. |
+| T10 | Assistant builder | Create an assistant with a document store and a tool; chat with it on the right; reopen it; open it on the canvas, add a node, and come back. | It saves and chats; starter prompts appear; after the canvas edit the form says it is canvas-only. |
+| T11 | Stop across instances | Run two `next start` processes on different ports against the same database; start a long run on one and call the abort endpoint on the other. | The run stops within about 2 seconds. |
+| T12 | Deploy | Deploy a preview to Vercel and run `GATE_APP_URL=<preview URL> npm run gate`. | 14 checks pass, which also proves the QuickJS `.wasm` file ships with the functions. |
+| T13 | Lint | `npm run lint` | No errors. Lint has not been run on the Phase 3 code. |
+
+### 2. Still to build or decide
+
+Ordered by how much they matter. None of these block the gate.
+
+| # | Item | Why | Notes |
+|---|---|---|---|
+| B1 | Requests without `Origin` when a flow has allowed domains | Today they get 403, so a backend calling a key-protected flow with a domain list, including one resuming a paused run, must fake an `Origin` header. | Proposal: when a valid API key is sent, skip the domain check for requests with no `Origin` (browsers always send one). Change `authorizeFlowRequest` in `src/lib/server/flow-access.ts`, then update `scripts/gate-test.mjs`, which sends `Origin` on API calls only because of this. |
+| B2 | Automated browser test for the widget | The widget was checked once in jsdom from a scratch folder; that script is not in the repo. | Add Playwright (or jsdom as a dev dependency) and a test that loads a page on another origin, embeds the widget, pauses, approves and checks the answer. |
+| B3 | Markdown in widget answers | Answers show as plain text, so lists and links from the model look raw. | Render a safe subset (paragraphs, lists, code, bold, links with `rel="noopener"`) without `innerHTML` on model text. |
+| B4 | Publish the SDK | `packages/sdk` builds (`npx tsc -p packages/sdk`) but is not on npm. | Pick the package name and licence, add a CI build, publish. |
+| B5 | Python SDK | Decided "later" above. | Same surface as the TypeScript SDK: `create_prediction`, streaming iterator, `abort`, `send_feedback`. |
+| B6 | Human Input inside an Iteration or a subflow | Refused today (validation error; a subflow that pauses fails the run). | Needs the checkpoint to store Iteration progress and nested-run state. |
+| B7 | Executions polish | Nice to have. | Auto-refresh while a run is in progress; resume or terminate a WAITING run from the detail view; export a run as JSON. |
+| B8 | Widget extras | From PRD 11.1, not built: file or image upload, text-to-speech, a "powered by" footer toggle, custom launcher icon. | Check the PRD for which of these are in scope for Phase 3 versus later. |
+
+### 3. Where the code is
+
+| Area | Files |
+|---|---|
+| Run service (prediction, resume, abort, MCP all use it) | `src/lib/server/flow-runner.ts` |
+| Engine: pause, resume, approvals, Custom Function | `src/lib/agentflow/engine.ts`, `src/lib/agentflow/nodes.ts` |
+| Executions storage and API | `src/lib/server/executions.ts`, `src/app/api/executions/` |
+| Executions page | `src/components/executions-manager.tsx` |
+| Sandbox | `src/lib/server/sandbox.ts`, `next.config.ts` |
+| Widget, public page, widget config API | `public/agentstudio.js`, `src/app/chatbot/[flowId]/page.tsx`, `src/app/api/v1/public-chatbotConfig/` |
+| Abort and MCP endpoints | `src/app/api/v1/chatmessage/abort/`, `src/app/api/v1/mcp/` |
+| SDK | `packages/sdk/` |
+| Assistant builder | `src/components/assistant-builder.tsx`, `src/lib/agentflow/assistant.ts` |
+| Tests | `test/phase-three-hitl.test.mjs`, `test/sandbox.test.mjs`, `test/sdk.test.mjs`, `scripts/gate-test.mjs` |
