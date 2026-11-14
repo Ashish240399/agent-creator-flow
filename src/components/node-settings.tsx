@@ -572,6 +572,12 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
           <SelectContent><SelectItem value="json">JSON</SelectItem><SelectItem value="text">Text</SelectItem><SelectItem value="base64">Base64 (binary)</SelectItem></SelectContent>
         </Select>
       </Field>
+      <Field hint={<>Pass it on gives the next step <code className="font-mono">{'{"error": "HTTP 404", "status": 404, "body": …}'}</code>, so a Condition can branch on it. Network failures always stop the run.</>} id="http-error-mode" label="On an error response (4xx, 5xx)">
+        <Select onValueChange={(value) => onConfigChange("errorResponses", String(value ?? "fail"))} value={text("errorResponses", "fail")}>
+          <SelectTrigger className="w-full" id="http-error-mode"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="fail">Stop the run</SelectItem><SelectItem value="continue">Pass it on to the next step</SelectItem></SelectContent>
+        </Select>
+      </Field>
       <UpdateFlowState config={config} onConfigChange={onConfigChange} stateKeys={stateKeys} />
     </>;
   }

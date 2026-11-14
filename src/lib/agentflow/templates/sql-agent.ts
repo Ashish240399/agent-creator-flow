@@ -15,7 +15,7 @@ return JSON.stringify({ query: sql });`;
 export const sqlAgentTemplate: FlowTemplate = {
   id: "builtin-sql-agent",
   name: "Ask your database in plain words",
-  description: "Turns a question into one read-only SQL query, runs it through your HTTPS query endpoint, and explains the result. A failing query goes back to be fixed, with the error, up to twice. Before running: describe your tables in the Write SQL step, and set the endpoint URL in Run the query. The endpoint receives {\"query\": \"...\"}, should connect as a read-only database user, and should answer errors with a 200 response holding an \"error\" field.",
+  description: "Turns a question into one read-only SQL query, runs it through your HTTPS query endpoint, and explains the result. A failing query goes back to be fixed, with the error, up to twice. Before running: describe your tables in the Write SQL step, and set the endpoint URL in Run the query. The endpoint receives {\"query\": \"...\"} and should connect to the database as a read-only user. A failed query can come back as any error status, or as a response with an \"error\" field.",
   usecases: ["data", "sql"],
   builtIn: true,
   flowData: {
@@ -34,7 +34,7 @@ export const sqlAgentTemplate: FlowTemplate = {
       templateNode("condition-1", "condition", "Refused?", 1020, 240, { conditions: [{ type: "string", value1: "{{ input }}", operation: "startsWith", value2: "REFUSED" }] }),
       templateNode("loop-1", "loop", "Try again", 1360, 60, { loopBackTo: "llm-1", maxLoopCount: 2 }),
       templateNode("http-1", "http", "Run the query", 1360, 400, {
-        method: "POST", url: "", headers: "{}", queryParams: [], bodyType: "json", body: "{{ input }}", responseType: "json",
+        method: "POST", url: "", headers: "{}", queryParams: [], bodyType: "json", body: "{{ input }}", responseType: "json", errorResponses: "continue",
         updateFlowState: [{ key: "lastAttempt", value: "\n\nYour last attempt failed. Fix the query.\nRequest: {{ input }}\nDatabase reply: {{ output }}" }],
       }),
       templateNode("condition-2", "condition", "Database error?", 1700, 400, { conditions: [{ type: "string", value1: "{{ input }}", operation: "contains", value2: "\"error\"" }] }),

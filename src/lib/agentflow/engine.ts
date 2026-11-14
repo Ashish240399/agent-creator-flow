@@ -109,13 +109,15 @@ export type AgentflowEvent = {
 
 export type RetrievedChunk = { storeId: string; documentId: string; name: string; index: number; text: string; score: number; metadata?: Record<string, unknown> };
 export type AgentToolAction = { name: string; description: string; parameters: Record<string, unknown>; invoke: (args: Record<string, unknown>) => Promise<string> };
-export type HttpResponseType = "json" | "text" | "base64";
+import type { HttpErrorMode, HttpResponseType } from "@/lib/agentflow/http-response";
+export type { HttpErrorMode, HttpResponseType };
 export type HttpNodeRequest = {
   url: string;
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   headers: Record<string, string>;
   body?: string | FormData;
   responseType?: HttpResponseType;
+  errorResponses?: HttpErrorMode;
 };
 
 export type CheckpointSnapshot = {
@@ -579,7 +581,7 @@ export function buildHttpRequest(config: Record<string, unknown>, ctx: RunContex
   }
   const responseValue = String(config.responseType ?? "json");
   const responseType: HttpResponseType = responseValue === "text" ? "text" : responseValue === "base64" || responseValue === "arraybuffer" ? "base64" : "json";
-  return { url: url.toString(), method: method as HttpNodeRequest["method"], headers, ...(body !== undefined ? { body } : {}), responseType };
+  return { url: url.toString(), method: method as HttpNodeRequest["method"], headers, ...(body !== undefined ? { body } : {}), responseType, errorResponses: config.errorResponses === "continue" ? "continue" : "fail" };
 }
 
 type StepResult = {

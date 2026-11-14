@@ -141,6 +141,7 @@ test("SQL agent: writes a query, runs it, and explains the rows", async (t) => {
   const result = await runAgentflow({ ...base, flowData: sqlFlow(), question: "How many orders?", runCode, httpRequest: async (request) => { requests.push(request); return JSON.stringify({ rows: [{ n: 42 }] }); } });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].method, "POST");
+  assert.equal(requests[0].errorResponses, "continue", "a 4xx or 5xx from the database comes back for a retry instead of ending the run");
   assert.deepEqual(JSON.parse(requests[0].body), { query: "SELECT count(*) AS n FROM orders" });
   assert.match(calls.at(-1).input, /"n":42/);
   assert.match(calls.at(-1).input, /How many orders\?/);
