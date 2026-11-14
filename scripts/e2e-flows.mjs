@@ -58,6 +58,12 @@ async function register(label) {
 
 async function main() {
   console.log(`E2E against ${APP}`);
+  try {
+    await fetch(APP, { method: "HEAD" });
+  } catch {
+    console.error(`\nNothing is answering at ${APP}.\nStart the app first (npm run dev, in another terminal, and wait for "Ready"),\nor point this at the right address: E2E_APP_URL=http://localhost:3001 npm run e2e`);
+    process.exit(1);
+  }
   const cookie = await register("owner");
   const stranger = await register("stranger");
   const made = [];
