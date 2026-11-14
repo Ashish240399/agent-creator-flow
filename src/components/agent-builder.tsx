@@ -54,6 +54,8 @@ import { FlowNode, nodeMetadata, statusDotClasses, type CanvasNode, type FlowNod
 import { NodeSettings, type EdgeHandleRemap } from "@/components/node-settings";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
+import Link from "next/link";
+import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -317,7 +319,10 @@ export function AgentBuilder() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
-  const [chatId, setChatId] = useState(() => crypto.randomUUID());
+  // Made in the browser after mount: a random ID created during render would differ between the
+  // server HTML and the client, a hydration mismatch that makes React re-render the whole builder.
+  const [chatId, setChatId] = useState("");
+  useEffect(() => { setChatId((current) => current || crypto.randomUUID()); }, []);
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   // Whether the server lets flows fall back to its own model keys (ALLOW_SERVER_MODEL_KEYS).
@@ -427,9 +432,11 @@ export function AgentBuilder() {
       setDocumentStores(storesResult.stores as StoreSummary[]);
       setTools(toolsResult.tools as ToolSummary[]);
       setFlows(options);
-      // Open a flow from a link such as /?flowId=... (used by the Executions screen).
-      const requested = new URLSearchParams(window.location.search).get("flowId");
-      const initial = options.find((flow) => flow.id === requested) ?? options[0];
+      // Open a flow from a link such as /?flowId=... (used by the Executions and Flows screens).
+      // /?new=1 starts a blank flow instead of reopening the most recent one.
+      const params = new URLSearchParams(window.location.search);
+      const requested = params.get("flowId");
+      const initial = options.find((flow) => flow.id === requested) ?? (params.has("new") ? undefined : options[0]);
       if (initial) await loadFlow(initial.id);
     } catch (error) {
       setWorkspaceError(error instanceof Error ? error.message : "Could not connect to your workspace.");
@@ -579,6 +586,8 @@ export function AgentBuilder() {
       if (!response.ok) throw new Error(result.error || "Could not save this flow.");
       const saved = result.flow as FlowSummary;
       setFlowId(saved.id);
+      // A reload should reopen this flow, not start another blank one from /?new=1.
+      window.history.replaceState(null, "", `/?flowId=${encodeURIComponent(saved.id)}`);
       setFlowName(saved.name);
       setFlows((current) => [saved, ...current.filter((flow) => flow.id !== saved.id)]);
       setSaveState("saved");
@@ -811,7 +820,7 @@ export function AgentBuilder() {
 
       <div className="grid min-h-0 flex-1 grid-cols-[64px_248px_minmax(340px,1fr)_354px] max-[1260px]:grid-cols-[56px_220px_minmax(300px,1fr)_320px] max-[1000px]:grid-cols-[52px_205px_minmax(260px,1fr)] max-[720px]:grid-cols-[45px_minmax(0,1fr)]">
         <nav aria-label="Main navigation" className="flex min-h-0 flex-col items-center gap-2 border-r bg-card py-4 max-[720px]:gap-1.5 max-[720px]:py-2.5">
-          <Button aria-label="Flows" className="bg-primary/10 text-primary" size="icon" title="Flows" type="button" variant="ghost">
+          <Button aria-label="Flows" className="bg-primary/10 text-primary" onClick={() => router.push("/workspace/flows")} size="icon" title="All flows" type="button" variant="ghost">
             <LayoutGrid aria-hidden="true" />
           </Button>
           <Button aria-label="Credentials and variables" onClick={() => router.push("/workspace/resources")} size="icon" title="Credentials and variables" type="button" variant="ghost">
@@ -1068,7 +1077,10 @@ export function AgentBuilder() {
                   <span className="size-1.5 rounded-full bg-emerald-500" />
                   Agentflow
                 </Badge>
-                <span className="font-mono" title={`Chat session ${chatId}. Clear the chat to start a new one.`}>session {chatId.slice(0, 8)}</span>
+                <span className="flex items-center gap-3">
+                  {flowId && <Link className="text-primary hover:underline" href={`/workspace/flows/${encodeURIComponent(flowId)}/messages`} title="Every conversation with this flow, with feedback">All conversations</Link>}
+                  {chatId && <span className="font-mono" title={`Chat session ${chatId}. Clear the chat to start a new one.`}>session {chatId.slice(0, 8)}</span>}
+                </span>
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
                 {messages.length === 0 ? (
@@ -1103,7 +1115,8 @@ export function AgentBuilder() {
                           <RunSteps executionId={message.executionId} steps={message.steps} />
                         )}
                         <div className={cn(
-                          "whitespace-pre-wrap wrap-break-word rounded-xl border px-3 py-2 text-xs leading-relaxed",
+                          "min-w-0 wrap-break-word rounded-xl border px-3 py-2 text-xs leading-relaxed",
+                          (message.role === "user" || message.outcome) && "whitespace-pre-wrap",
                           message.role === "user"
                             ? "rounded-tr-sm border-primary bg-primary text-primary-foreground"
                             : message.outcome === "error"
@@ -1112,7 +1125,9 @@ export function AgentBuilder() {
                                 ? "rounded-tl-sm bg-muted/50 text-muted-foreground italic"
                                 : "rounded-tl-sm bg-muted/50 text-foreground"
                         )}>
-                          {message.text || (chatBusy && message.role === "assistant" ? <LoaderCircle aria-label="Agent is responding" className="size-4 animate-spin text-primary" /> : "")}
+                          {message.role === "assistant" && !message.outcome && message.text
+                            ? <Markdown text={message.text} />
+                            : message.text || (chatBusy && message.role === "assistant" ? <LoaderCircle aria-label="Agent is responding" className="size-4 animate-spin text-primary" /> : "")}
                         </div>
                         {message.role === "assistant" && message.action && (
                           <ActionPrompt action={message.action} answered={message.answered} disabled={chatBusy} onAnswer={(type, feedback) => void answerAction(message, type, feedback)} />

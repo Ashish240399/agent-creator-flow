@@ -58,9 +58,17 @@ Use `AgentStudio.init({ flowId, mode: "full", target: "#chat", theme: { primaryC
 
 **Custom code.** Custom Function nodes and JavaScript tools run in a QuickJS WebAssembly sandbox with no network, file or Node access, a 2 second limit and 32 MB of memory.
 
+**Flows and conversations.** Workspace → Flows lists every flow and assistant: search, rename, duplicate, export as JSON (credentials and deployment settings are left out) and import, or delete. Each flow's **Conversations** page shows every chat from the test chat, the API and the widget, with ratings and comments, filters by source, feedback and date, and export or delete.
+
+**Markdown answers.** The test chat and the widget render answers as Markdown. Both use `src/lib/markdown.ts`; after changing it, run `npm run build:widget` to copy it into `public/agentstudio.js` (a test fails until you do).
+
 **Executions and assistants.** Workspace → Executions lists every run with filters, bulk delete and a step-by-step detail view. Workspace → Assistants builds a single-agent flow from a form.
 
 Run `npm run gate` against a test deployment (`GATE_APP_URL=…`) to check the Phase 3 gate. It creates a throwaway account.
+
+Run `npm run e2e` against a running app (`E2E_APP_URL=…`, default `http://localhost:3000`) to check the Flows list and Conversations against its real database: create, rename, duplicate, export, import and delete a flow, chat with it, rate an answer, filter, read, export and delete conversations, and check that another account sees none of it. It creates two throwaway accounts and deletes the flows it made. It needs no model key.
+
+Run `npm run e2e:browser` to watch the same journey in a real browser window: it opens your installed Chrome or Edge and clicks through the Flows list, the builder's test chat (Markdown and Copy code), Conversations (transcript, filters, export, delete), a phone-width check and dark mode, naming each step in a banner at the bottom of the page. A screenshot of every step goes to `e2e-screens/`. `E2E_HEADLESS=1 E2E_SLOWMO=0` runs it fast without a window.
 
 
 

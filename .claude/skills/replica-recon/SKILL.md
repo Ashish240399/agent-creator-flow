@@ -23,6 +23,10 @@ replica/features.csv    the feature matrix (template: features.csv in this folde
 replica/screens/        reference screenshots of the original. Never shipped.
 ```
 
+Every command in the pack runs from the project root, with tools at
+`.claude/skills/<skill>/<tool>.py` (or `~/.claude/skills/...` if the pack is
+installed globally).
+
 ## The rules, before anything else
 
 This skill rebuilds **functionality and UX patterns**, clean-room style. It

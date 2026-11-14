@@ -15,10 +15,10 @@ description: >-
 Two tools in this folder, both standard-library Python, no installs:
 
 ```bash
-python3 parity.py replica/features.csv                         # feature parity + missing list
-python3 imgdiff.py replica/screens/S07.png replica/clone-screens/S07.png --out diff-S07.png
-python3 imgdiff.py a.png b.png --json > replica/diffs/S07.json # for parity.py --visual
-python3 parity.py replica/features.csv --visual replica/diffs/*.json --markdown > replica/parity.md
+python3 .claude/skills/replica-diff/parity.py replica/features.csv                         # feature parity + missing list
+python3 .claude/skills/replica-diff/imgdiff.py replica/screens/S07.png replica/clone-screens/S07.png --out diff-S07.png
+python3 .claude/skills/replica-diff/imgdiff.py a.png b.png --json > replica/diffs/S07.json # for parity.py --visual
+python3 .claude/skills/replica-diff/parity.py replica/features.csv --visual replica/diffs/*.json --markdown > replica/parity.md
 ```
 
 ## What parity means here
@@ -37,7 +37,7 @@ Make sure `replica/features.csv` is current: every row's `clone` column is
 `yes`, `partial` (with a note), `no`, or `skip` (with a reason). Then:
 
 ```bash
-python3 parity.py replica/features.csv
+python3 .claude/skills/replica-diff/parity.py replica/features.csv
 ```
 
 It weights must 3, should 2, could 1, counts partial as half, leaves out
@@ -54,7 +54,7 @@ user's own account, saved in `replica/screens/`. The clone's go in
 `replica/clone-screens/`.
 
 ```bash
-python3 imgdiff.py replica/screens/S07.png replica/clone-screens/S07.png --out replica/diffs/S07.png
+python3 .claude/skills/replica-diff/imgdiff.py replica/screens/S07.png replica/clone-screens/S07.png --out replica/diffs/S07.png
 ```
 
 Layout mode (default) turns both into edge maps, cuts them into a grid, and
@@ -63,6 +63,10 @@ reports the score (matches 90+, close 75+, partly 50+, different), the
 regions that differ (in the original's pixel coordinates, biggest first), and
 a height difference if the clone's page is much longer or shorter. Retina and
 non-retina screenshots compare fine: both are scaled to the same width.
+
+A blank screenshot (nothing loaded, a failed capture) gets no score: it says
+BLANK and exits 2, and `parity.py --visual` refuses that JSON. Retake the
+screenshot rather than deleting the file.
 
 `--mode pixel` is exact comparison. Use it for your own regressions (clone
 today against clone last week), not against the original.

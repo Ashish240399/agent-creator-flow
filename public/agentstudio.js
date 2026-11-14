@@ -56,6 +56,583 @@
     return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : "";
   }
 
+  // BEGIN GENERATED MARKDOWN PARSER (scripts/build-widget-markdown.mjs, from src/lib/markdown.ts). Do not edit by hand.
+  var markdown = (function () {
+    var MARKDOWN_MAX_LENGTH = 100000;
+    var MAX_DEPTH = 6;
+    var INLINE_SEARCH_WINDOW = 4000;
+    var FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*([^`\s]*)[^`]*$/;
+    var HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/;
+    var HR = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+    var QUOTE = /^ {0,3}> ?(.*)$/;
+    var LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+(.*)|[ \t]*)$/;
+    var TABLE_DELIMITER = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+    var BLANK = /^[ \t]*$/;
+    function safeHref(raw) {
+        var href = raw.trim();
+        if (/^(https?:\/\/|mailto:)[^\s<>"]+$/i.test(href))
+            return href;
+        return null;
+    }
+    function parseMarkdown(input) {
+        var text = String(input == null ? "" : input).replace(/\r\n?/g, "\n");
+        var overflow = "";
+        if (text.length > MARKDOWN_MAX_LENGTH) {
+            overflow = text.slice(MARKDOWN_MAX_LENGTH);
+            text = text.slice(0, MARKDOWN_MAX_LENGTH);
+        }
+        var blocks = parseBlocks(expandTabs(text).split("\n"), 0);
+        if (overflow)
+            blocks.push({ type: "paragraph", children: [{ type: "text", text: overflow }] });
+        return blocks;
+    }
+    function expandTabs(text) {
+        return text.replace(/^[ \t]+/gm, function (lead) { return lead.replace(/\t/g, "    "); });
+    }
+    function indentOf(line) {
+        var match = /^ */.exec(line);
+        return match ? match[0].length : 0;
+    }
+    function isTableStart(lines, index) {
+        var line = lines[index];
+        var next = lines[index + 1];
+        if (next === undefined || line.indexOf("|") < 0 || !TABLE_DELIMITER.test(next))
+            return false;
+        return splitRow(line).length === splitRow(next).length;
+    }
+    function interruptsParagraph(lines, index) {
+        var line = lines[index];
+        if (FENCE.test(line) || HEADING.test(line) || HR.test(line) || QUOTE.test(line))
+            return true;
+        var item = LIST_ITEM.exec(line);
+        if (item && item[4] !== undefined && item[4] !== "" && (!/\d/.test(item[2]) || parseInt(item[2], 10) === 1))
+            return true;
+        return isTableStart(lines, index);
+    }
+    function parseBlocks(lines, depth) {
+        var blocks = [];
+        var i = 0;
+        while (i < lines.length) {
+            var line = lines[i];
+            if (BLANK.test(line)) {
+                i++;
+                continue;
+            }
+            if (depth >= MAX_DEPTH) {
+                var rest = [];
+                while (i < lines.length) {
+                    rest.push(lines[i].trim());
+                    i++;
+                }
+                blocks.push({ type: "paragraph", children: parseInline(rest.join("\n"), false) });
+                break;
+            }
+            var fence = FENCE.exec(line);
+            if (fence) {
+                var marker = fence[1];
+                var body = [];
+                var fenceIndent = indentOf(line);
+                i++;
+                while (i < lines.length) {
+                    var closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[i]);
+                    if (closing && closing[1].charAt(0) === marker.charAt(0) && closing[1].length >= marker.length) {
+                        i++;
+                        break;
+                    }
+                    var content = lines[i];
+                    var strip = Math.min(fenceIndent, indentOf(content));
+                    content = content.slice(strip);
+                    body.push(content);
+                    i++;
+                }
+                blocks.push({ type: "code", lang: fence[2].replace(/[^\w+#.-]/g, "").slice(0, 30), text: body.join("\n") });
+                continue;
+            }
+            if (HR.test(line)) {
+                blocks.push({ type: "hr" });
+                i++;
+                continue;
+            }
+            var heading = HEADING.exec(line);
+            if (heading) {
+                var content = (heading[2] || "").replace(/[ \t]+#+$/, "").replace(/^#+$/, "");
+                blocks.push({ type: "heading", level: heading[1].length, children: parseInline(content, false) });
+                i++;
+                continue;
+            }
+            if (QUOTE.test(line)) {
+                var inner = [];
+                while (i < lines.length) {
+                    var quote = QUOTE.exec(lines[i]);
+                    if (quote) {
+                        inner.push(quote[1]);
+                        i++;
+                        continue;
+                    }
+                    if (!BLANK.test(lines[i]) && inner.length && !BLANK.test(inner[inner.length - 1]) && !interruptsParagraph(lines, i)) {
+                        inner.push(lines[i]);
+                        i++;
+                        continue;
+                    }
+                    break;
+                }
+                blocks.push({ type: "blockquote", children: parseBlocks(inner, depth + 1) });
+                continue;
+            }
+            var item = LIST_ITEM.exec(line);
+            if (item) {
+                i = parseList(lines, i, depth, blocks);
+                continue;
+            }
+            if (isTableStart(lines, i)) {
+                var header = splitRow(line);
+                var align = [];
+                var delimiters = splitRow(lines[i + 1]);
+                for (var c = 0; c < delimiters.length; c++) {
+                    var cell = delimiters[c];
+                    var left = cell.charAt(0) === ":";
+                    var right = cell.charAt(cell.length - 1) === ":";
+                    align.push(left && right ? "center" : right ? "right" : left ? "left" : null);
+                }
+                i += 2;
+                var rows = [];
+                while (i < lines.length && !BLANK.test(lines[i]) && lines[i].indexOf("|") >= 0) {
+                    var cells = splitRow(lines[i]);
+                    var row = [];
+                    for (var c = 0; c < header.length; c++)
+                        row.push(parseInline(cells[c] || "", false));
+                    rows.push(row);
+                    i++;
+                }
+                var headerCells = [];
+                for (var c = 0; c < header.length; c++)
+                    headerCells.push(parseInline(header[c], false));
+                blocks.push({ type: "table", align: align, header: headerCells, rows: rows });
+                continue;
+            }
+            var paragraph = [line.replace(/^ +/, "")];
+            i++;
+            while (i < lines.length && !BLANK.test(lines[i]) && !interruptsParagraph(lines, i)) {
+                paragraph.push(lines[i].replace(/^ +/, ""));
+                i++;
+            }
+            blocks.push({ type: "paragraph", children: parseInline(paragraph.join("\n"), false) });
+        }
+        return blocks;
+    }
+    function parseList(lines, start, depth, blocks) {
+        var first = LIST_ITEM.exec(lines[start]);
+        var ordered = /\d/.test(first[2]);
+        var bullet = first[2].charAt(first[2].length - 1);
+        var baseIndent = first[1].length;
+        var items = [];
+        var i = start;
+        while (i < lines.length) {
+            var item = LIST_ITEM.exec(lines[i]);
+            if (!item || item[1].length > baseIndent + 3 || /\d/.test(item[2]) !== ordered || item[2].charAt(item[2].length - 1) !== bullet)
+                break;
+            var markerWidth = item[1].length + item[2].length;
+            var gap = item[3].length - (item[4] === undefined ? 0 : item[4].length);
+            var contentIndent = markerWidth + (gap >= 1 && gap <= 4 && item[4] ? gap : 1);
+            var body = [item[4] || ""];
+            i++;
+            while (i < lines.length) {
+                var current = lines[i];
+                if (BLANK.test(current)) {
+                    var next_1 = i + 1;
+                    while (next_1 < lines.length && BLANK.test(lines[next_1]))
+                        next_1++;
+                    if (next_1 < lines.length && indentOf(lines[next_1]) >= contentIndent) {
+                        for (var b = i; b < next_1; b++)
+                            body.push("");
+                        i = next_1;
+                        continue;
+                    }
+                    break;
+                }
+                if (indentOf(current) >= contentIndent) {
+                    body.push(current.slice(contentIndent));
+                    i++;
+                    continue;
+                }
+                if (LIST_ITEM.test(current) || interruptsParagraph(lines, i))
+                    break;
+                body.push(current.trim());
+                i++;
+            }
+            items.push(parseBlocks(body, depth + 1));
+            var next = i;
+            while (next < lines.length && BLANK.test(lines[next]))
+                next++;
+            var following = next < lines.length ? LIST_ITEM.exec(lines[next]) : null;
+            if (following && following[1].length <= baseIndent + 3 && /\d/.test(following[2]) === ordered && following[2].charAt(following[2].length - 1) === bullet) {
+                i = next;
+                continue;
+            }
+            break;
+        }
+        blocks.push({ type: "list", ordered: ordered, start: ordered ? Math.min(parseInt(first[2], 10), 999999999) : 1, items: items });
+        return i;
+    }
+    function splitRow(line) {
+        var row = line.trim();
+        if (row.charAt(0) === "|")
+            row = row.slice(1);
+        if (row.charAt(row.length - 1) === "|" && row.charAt(row.length - 2) !== "\\")
+            row = row.slice(0, -1);
+        var cells = [];
+        var current = "";
+        for (var i = 0; i < row.length; i++) {
+            var ch = row.charAt(i);
+            if (ch === "\\" && row.charAt(i + 1) === "|") {
+                current += "|";
+                i++;
+                continue;
+            }
+            if (ch === "|") {
+                cells.push(current.trim());
+                current = "";
+                continue;
+            }
+            current += ch;
+        }
+        cells.push(current.trim());
+        return cells;
+    }
+    var PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+    var BARE_URL = /^(https?:\/\/[^\s<>"]*[^\s<>".,:;!?'"\]*_~])/i;
+    function isWordChar(ch) {
+        return /[A-Za-z0-9]/.test(ch);
+    }
+    function parseInline(text, inLink) {
+        var out = [];
+        var buffer = "";
+        var flush = function () { if (buffer) {
+            out.push({ type: "text", text: buffer });
+            buffer = "";
+        } };
+        var i = 0;
+        while (i < text.length) {
+            var ch = text.charAt(i);
+            if (ch === "\\") {
+                var next = text.charAt(i + 1);
+                if (next === "\n") {
+                    flush();
+                    out.push({ type: "br" });
+                    i += 2;
+                    continue;
+                }
+                if (next && PUNCTUATION.indexOf(next) >= 0) {
+                    buffer += next;
+                    i += 2;
+                    continue;
+                }
+                buffer += ch;
+                i++;
+                continue;
+            }
+            if (ch === "\n") {
+                buffer = buffer.replace(/ +$/, "");
+                flush();
+                out.push({ type: "br" });
+                i++;
+                while (text.charAt(i) === " ")
+                    i++;
+                continue;
+            }
+            if (ch === "`") {
+                var run = 1;
+                while (text.charAt(i + run) === "`")
+                    run++;
+                var fence = text.substr(i, run);
+                var close = text.indexOf(fence, i + run);
+                while (close >= 0 && text.charAt(close + run) === "`") {
+                    var skip = close;
+                    while (text.charAt(skip) === "`")
+                        skip++;
+                    close = text.indexOf(fence, skip);
+                }
+                if (close >= 0) {
+                    var code = text.slice(i + run, close).replace(/\n/g, " ");
+                    if (code.length > 2 && code.charAt(0) === " " && code.charAt(code.length - 1) === " " && code.trim())
+                        code = code.slice(1, -1);
+                    flush();
+                    out.push({ type: "code", text: code });
+                    i = close + run;
+                    continue;
+                }
+                buffer += fence;
+                i += run;
+                continue;
+            }
+            if (ch === "[" && !inLink) {
+                var link = readLink(text, i);
+                if (link) {
+                    flush();
+                    var label = parseInline(link.label, true);
+                    var href = safeHref(link.href);
+                    if (href)
+                        out.push({ type: "link", href: href, children: label.length ? label : [{ type: "text", text: href }] });
+                    else
+                        for (var n = 0; n < label.length; n++)
+                            out.push(label[n]);
+                    i = link.end;
+                    continue;
+                }
+            }
+            if (ch === "<" && !inLink) {
+                var auto = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i.exec(text.slice(i));
+                if (auto) {
+                    var href = safeHref(auto[1]);
+                    if (href) {
+                        flush();
+                        out.push({ type: "link", href: href, children: [{ type: "text", text: auto[1].replace(/^mailto:/i, "") }] });
+                        i += auto[0].length;
+                        continue;
+                    }
+                }
+            }
+            if ((ch === "h" || ch === "H") && !inLink && (i === 0 || !isWordChar(text.charAt(i - 1)))) {
+                var bare = BARE_URL.exec(text.slice(i));
+                if (bare) {
+                    var url = bare[1];
+                    while (url.charAt(url.length - 1) === ")" && countChar(url, "(") < countChar(url, ")"))
+                        url = url.slice(0, -1);
+                    var href = safeHref(url);
+                    if (href) {
+                        flush();
+                        out.push({ type: "link", href: href, children: [{ type: "text", text: url }] });
+                        i += url.length;
+                        continue;
+                    }
+                }
+            }
+            if (ch === "*" || ch === "_" || ch === "~") {
+                var span = readEmphasis(text, i);
+                if (span) {
+                    flush();
+                    out.push(span.node);
+                    i = span.end;
+                    continue;
+                }
+                var run = 1;
+                while (text.charAt(i + run) === ch)
+                    run++;
+                buffer += text.substr(i, run);
+                i += run;
+                continue;
+            }
+            buffer += ch;
+            i++;
+        }
+        flush();
+        return out;
+    }
+    function countChar(text, ch) {
+        var count = 0;
+        for (var i = 0; i < text.length; i++)
+            if (text.charAt(i) === ch)
+                count++;
+        return count;
+    }
+    function readLink(text, start) {
+        var depth = 0;
+        var i = start;
+        var limit = Math.min(text.length, start + INLINE_SEARCH_WINDOW);
+        for (; i < limit; i++) {
+            var ch = text.charAt(i);
+            if (ch === "\\") {
+                i++;
+                continue;
+            }
+            if (ch === "`") {
+                var close = text.indexOf("`", i + 1);
+                if (close > 0) {
+                    i = close;
+                    continue;
+                }
+            }
+            if (ch === "[")
+                depth++;
+            else if (ch === "]") {
+                depth--;
+                if (depth === 0)
+                    break;
+            }
+            else if (ch === "\n" && text.charAt(i + 1) === "\n")
+                return null;
+        }
+        if (depth !== 0 || i >= limit || text.charAt(i + 1) !== "(")
+            return null;
+        var label = text.slice(start + 1, i);
+        var j = i + 2;
+        while (text.charAt(j) === " ")
+            j++;
+        var href = "";
+        if (text.charAt(j) === "<") {
+            var close = text.indexOf(">", j);
+            if (close < 0)
+                return null;
+            href = text.slice(j + 1, close);
+            j = close + 1;
+        }
+        else {
+            var parens = 0;
+            while (j < text.length) {
+                var ch = text.charAt(j);
+                if (ch === " " || ch === "\n")
+                    break;
+                if (ch === "(")
+                    parens++;
+                if (ch === ")") {
+                    if (parens === 0)
+                        break;
+                    parens--;
+                }
+                href += ch;
+                j++;
+            }
+        }
+        while (text.charAt(j) === " ")
+            j++;
+        var title = /^("[^"\n]*"|'[^'\n]*')\s*/.exec(text.slice(j));
+        if (title)
+            j += title[0].length;
+        if (text.charAt(j) !== ")")
+            return null;
+        return { label: label, href: href, end: j + 1 };
+    }
+    function readEmphasis(text, start) {
+        var ch = text.charAt(start);
+        var run = 1;
+        while (text.charAt(start + run) === ch)
+            run++;
+        if (ch === "~" && run !== 2)
+            return null;
+        if (run > 3)
+            return null;
+        var after = text.charAt(start + run);
+        var before = start > 0 ? text.charAt(start - 1) : "";
+        if (!after || /\s/.test(after))
+            return null;
+        if (ch === "_" && before && isWordChar(before))
+            return null;
+        var limit = Math.min(text.length, start + run + INLINE_SEARCH_WINDOW);
+        var ticks = 0;
+        for (var pos = start + run; pos < limit; pos++) {
+            var c = text.charAt(pos);
+            if (c === "`") {
+                ticks++;
+                continue;
+            }
+            if (c === "\n" && text.charAt(pos + 1) === "\n")
+                return null;
+            if (c === "\\") {
+                pos++;
+                continue;
+            }
+            if (c !== ch)
+                continue;
+            var closeRun = 1;
+            while (text.charAt(pos + closeRun) === ch)
+                closeRun++;
+            var closeAfter = text.charAt(pos + closeRun);
+            if (closeRun === run && ticks % 2 === 0 && pos > start + run && !/\s/.test(text.charAt(pos - 1)) && !(ch === "_" && closeAfter && isWordChar(closeAfter))) {
+                var inner = parseInline(text.slice(start + run, pos), false);
+                var end = pos + run;
+                if (ch === "~")
+                    return { node: { type: "del", children: inner }, end: end };
+                if (run === 3)
+                    return { node: { type: "strong", children: [{ type: "em", children: inner }] }, end: end };
+                return { node: { type: run === 2 ? "strong" : "em", children: inner }, end: end };
+            }
+            pos += closeRun - 1;
+        }
+        return null;
+    }
+    function inlineText(nodes) {
+        var text = "";
+        for (var i = 0; i < nodes.length; i++) {
+            var node = nodes[i];
+            if (node.type === "text" || node.type === "code")
+                text += node.text;
+            else if (node.type === "br")
+                text += "\n";
+            else
+                text += inlineText(node.children);
+        }
+        return text;
+    }
+    return { parseMarkdown: parseMarkdown, inlineText: inlineText };
+  })();
+  // END GENERATED MARKDOWN PARSER
+
+  // Turns an answer's Markdown into DOM nodes. Text goes in through textContent only, never innerHTML,
+  // and links come out of the parser already limited to http, https and mailto.
+  function renderMarkdown(text) {
+    var root = el("div", { class: "md" });
+    appendBlocks(root, markdown.parseMarkdown(text));
+    return root;
+  }
+  function appendBlocks(parent, blocks) {
+    blocks.forEach(function (block) { parent.appendChild(blockNode(block)); });
+  }
+  function blockNode(block) {
+    var node;
+    if (block.type === "paragraph") { node = el("p"); appendInlines(node, block.children); return node; }
+    if (block.type === "heading") { node = el("p", { class: "md-h md-h" + block.level, role: "heading", "aria-level": String(Math.min(block.level + 2, 6)) }); appendInlines(node, block.children); return node; }
+    if (block.type === "hr") return el("hr");
+    if (block.type === "blockquote") { node = el("blockquote"); appendBlocks(node, block.children); return node; }
+    if (block.type === "code") return codeNode(block);
+    if (block.type === "list") {
+      node = el(block.ordered ? "ol" : "ul", block.ordered && block.start !== 1 ? { start: String(block.start) } : null);
+      block.items.forEach(function (item) {
+        var li = el("li");
+        if (item.length === 1 && item[0].type === "paragraph") appendInlines(li, item[0].children);
+        else appendBlocks(li, item);
+        node.appendChild(li);
+      });
+      return node;
+    }
+    if (block.type === "table") {
+      var table = el("table");
+      var head = el("tr");
+      block.header.forEach(function (cell, index) { var th = el("th", { scope: "col" }); if (block.align[index]) th.style.textAlign = block.align[index]; appendInlines(th, cell); head.appendChild(th); });
+      table.appendChild(el("thead", null, [head]));
+      var body = el("tbody");
+      block.rows.forEach(function (row) {
+        var tr = el("tr");
+        row.forEach(function (cell, index) { var td = el("td"); if (block.align[index]) td.style.textAlign = block.align[index]; appendInlines(td, cell); tr.appendChild(td); });
+        body.appendChild(tr);
+      });
+      table.appendChild(body);
+      return el("div", { class: "md-table" }, [table]);
+    }
+    return el("p", { text: "" });
+  }
+  function appendInlines(parent, nodes) {
+    nodes.forEach(function (node) {
+      if (node.type === "text") parent.appendChild(document.createTextNode(node.text));
+      else if (node.type === "br") parent.appendChild(el("br"));
+      else if (node.type === "code") parent.appendChild(el("code", { text: node.text }));
+      else if (node.type === "link") { var a = el("a", { href: node.href, target: "_blank", rel: "noopener noreferrer nofollow" }); appendInlines(a, node.children); parent.appendChild(a); }
+      else { var wrap = el(node.type === "strong" ? "strong" : node.type === "em" ? "em" : "del"); appendInlines(wrap, node.children); parent.appendChild(wrap); }
+    });
+  }
+  function codeNode(block) {
+    var copy = el("button", { type: "button", class: "md-copy", "aria-label": "Copy code", text: "Copy" });
+    copy.addEventListener("click", function () {
+      if (!navigator.clipboard) return;
+      navigator.clipboard.writeText(block.text).then(function () {
+        copy.textContent = "Copied";
+        copy.setAttribute("aria-label", "Copied");
+        setTimeout(function () { copy.textContent = "Copy"; copy.setAttribute("aria-label", "Copy code"); }, 1500);
+      }, function () { /* clipboard blocked: the code can still be selected */ });
+    });
+    var bar = el("div", { class: "md-code-bar" }, [el("span", { text: block.lang || "code" }), copy]);
+    return el("div", { class: "md-code" }, [bar, el("pre", null, [el("code", { text: block.text })])]);
+  }
+
   var ICONS = {
     chat: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     close: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
@@ -98,6 +675,19 @@
     ".bot .bubble{background:var(--as-surface);border-bottom-left-radius:4px}",
     ".bot .bubble.error{color:var(--as-danger)}",
     ".bot .bubble.stopped{color:var(--as-muted);font-style:italic}",
+    ".bubble.has-md{white-space:normal}",
+    ".md{display:grid;gap:8px;min-width:0}.md p{margin:0}.md ul,.md ol{margin:0;padding-left:20px;display:grid;gap:4px}",
+    ".md-h{font-weight:600}.md-h1{font-size:16px}.md a{color:inherit;text-decoration:underline;text-underline-offset:2px}",
+    ".md code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;background:rgba(127,127,127,.16);padding:1px 4px;border-radius:4px}",
+    ".md blockquote{margin:0;padding-left:10px;border-left:2px solid var(--as-border);color:var(--as-muted);display:grid;gap:8px}",
+    ".md hr{border:0;border-top:1px solid var(--as-border);margin:2px 0;width:100%}",
+    ".md-code{border:1px solid var(--as-border);border-radius:8px;overflow:hidden;min-width:0}",
+    ".md-code-bar{display:flex;justify-content:space-between;align-items:center;padding:2px 8px;font-size:11px;color:var(--as-muted);border-bottom:1px solid var(--as-border)}",
+    ".md-copy{border:0;background:transparent;color:inherit;font-size:11px;padding:2px 4px;border-radius:4px;cursor:pointer}.md-copy:hover{background:rgba(127,127,127,.16)}",
+    ".md-code pre{margin:0;padding:8px;overflow-x:auto;font-size:12px;line-height:1.5}.md-code pre code{background:none;padding:0}",
+    ".md-table{position:relative;max-width:100%;overflow-x:auto;border:1px solid var(--as-border);border-radius:8px}",
+    ".md table{border-collapse:collapse;width:100%;font-size:13px}.md th,.md td{padding:4px 8px;text-align:left;vertical-align:top}",
+    ".md thead{background:rgba(127,127,127,.1)}.md tbody tr{border-top:1px solid var(--as-border)}",
     ".meta{display:grid;gap:6px;max-width:85%;margin-top:6px}",
     ".sources{font-size:12px;color:var(--as-muted)}",
     ".feedback{display:flex;gap:4px}",
@@ -360,6 +950,9 @@
     var bubble = el("div", { class: "bubble" + (message.outcome ? " " + message.outcome : "") });
     if (message.pending && !message.text) {
       bubble.appendChild(el("span", { class: "typing", "aria-label": "Assistant is typing" }, [el("i"), el("i"), el("i")]));
+    } else if (message.role === "bot" && !message.outcome && message.text) {
+      bubble.className += " has-md";
+      bubble.appendChild(renderMarkdown(message.text));
     } else {
       bubble.textContent = message.text;
     }
@@ -473,10 +1066,17 @@
     this.render();
     var controller = new AbortController();
     this.controller = controller;
+    // Tokens arrive faster than frames: re-render (and re-parse the Markdown) at most once per frame.
+    var scheduled = false;
     var update = function () {
-      var last = self.log.lastElementChild;
-      if (last) self.log.replaceChild(self.renderMessage(reply), last);
-      self.scrollDown();
+      if (scheduled) return;
+      scheduled = true;
+      (window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); })(function () {
+        scheduled = false;
+        var last = self.log.lastElementChild;
+        if (last) self.log.replaceChild(self.renderMessage(reply), last);
+        self.scrollDown();
+      });
     };
 
     fetch(this.url("/api/v1/prediction/" + encodeURIComponent(this.opts.flowId)), {

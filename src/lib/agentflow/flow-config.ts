@@ -78,6 +78,21 @@ export function originAllowed(config: Pick<FlowConfig, "allowedDomains">, origin
   return config.allowedDomains.some((domain) => normalizeOrigin(domain) === actual);
 }
 
+/**
+ * Whether the allowed-domains list lets a request through (PRD 11.3).
+ * The list guards browser callers, which always send Origin on cross-site requests.
+ * A request with no Origin that carried the flow's valid API key comes from a server,
+ * so the list does not apply to it: anyone with the key could send any Origin anyway.
+ */
+export function domainCheckPasses(
+  config: Pick<FlowConfig, "allowedDomains">,
+  origin: string | null | undefined,
+  context: { sameOrigin: boolean; apiKeyVerified: boolean },
+): boolean {
+  if (originAllowed(config, origin) || context.sameOrigin) return true;
+  return context.apiKeyVerified && !origin;
+}
+
 type OverrideInput = { vars?: Record<string, unknown>; startState?: Record<string, unknown> } & Record<string, unknown>;
 
 export type AppliedOverrides = {

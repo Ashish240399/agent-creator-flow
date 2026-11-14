@@ -29,16 +29,15 @@ Reads everything in `replica/`. Writes `replica/deploy.md` (the checklist in
 Run every check and paste the results into `deploy.md`:
 
 ```bash
-npx playwright test                                                  # replica-test
-python3 ../replica-diff/parity.py replica/features.csv               # must-haves done
-python3 ../replica-brand/sweep.py . --config replica/brand.json      # exit 0: clean
-python3 ../replica-launch/listing.py replica/launch/listing.json     # if shipping to stores
-npm run build                                                        # production build passes
+npx playwright test                                                          # replica-test
+python3 .claude/skills/replica-diff/parity.py replica/features.csv           # must-haves done
+python3 .claude/skills/replica-brand/sweep.py . --config replica/brand.json  # exit 0: clean
+python3 .claude/skills/replica-launch/listing.py replica/launch/listing.json # if shipping to stores
+npm run build                                                                # production build passes
 ```
 
-(Paths are relative to wherever the pack is installed. Under
-`~/.claude/skills/` that is `~/.claude/skills/replica-diff/parity.py` and so
-on.)
+(Run from the project root. If the pack is installed globally instead, swap
+`.claude/skills/` for `~/.claude/skills/`.)
 
 Plus by hand: no open S1 or S2 bugs, privacy policy and terms pages live
 (listing every processor), cookie banner if you use non-essential cookies in
