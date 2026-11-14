@@ -28,6 +28,7 @@ import {
   History,
   KeyRound,
   LayoutGrid,
+  LayoutTemplate,
   LoaderCircle,
   MessageSquareText,
   SlidersHorizontal,
@@ -822,6 +823,9 @@ export function AgentBuilder() {
         <nav aria-label="Main navigation" className="flex min-h-0 flex-col items-center gap-2 border-r bg-card py-4 max-[720px]:gap-1.5 max-[720px]:py-2.5">
           <Button aria-label="Flows" className="bg-primary/10 text-primary" onClick={() => router.push("/workspace/flows")} size="icon" title="All flows" type="button" variant="ghost">
             <LayoutGrid aria-hidden="true" />
+          </Button>
+          <Button aria-label="Templates" onClick={() => router.push("/workspace/templates")} size="icon" title="Start from a template" type="button" variant="ghost">
+            <LayoutTemplate aria-hidden="true" />
           </Button>
           <Button aria-label="Credentials and variables" onClick={() => router.push("/workspace/resources")} size="icon" title="Credentials and variables" type="button" variant="ghost">
             <KeyRound aria-hidden="true" />

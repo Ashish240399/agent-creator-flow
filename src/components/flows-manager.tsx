@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Bot, Copy, Download, LayoutGrid, List, LoaderCircle, MessagesSquare, Pencil, Plus, Search, Trash2, Upload, Workflow, X } from "lucide-react";
+import { ArrowLeft, Bot, Copy, Download, LayoutGrid, LayoutTemplate, List, LoaderCircle, MessagesSquare, Pencil, Plus, Search, Trash2, Upload, Workflow, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -197,6 +197,7 @@ export function FlowsManager() {
           {importing ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Upload aria-hidden="true" />} Import JSON
         </Button>
         <input accept="application/json,.json" aria-label="Flow file to import" className="sr-only" onChange={(event) => { importFile(event.target.files?.[0]); event.target.value = ""; }} ref={fileInput} tabIndex={-1} type="file" />
+        <Link className={buttonVariants({ variant: "outline" })} href="/workspace/templates"><LayoutTemplate aria-hidden="true" /> Templates</Link>
         <Link className={buttonVariants()} href="/?new=1"><Plus aria-hidden="true" /> New flow</Link>
       </div>}
     </div>
