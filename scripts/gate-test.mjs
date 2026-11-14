@@ -118,7 +118,12 @@ async function pause(ctx) {
 }
 
 async function resume(ctx) {
-  const api = { Origin: PAGE_ORIGIN, Authorization: `Bearer ${ctx.apiKey}` };
+  // A backend call: the flow's key and no Origin header, as a server sends it. The domain list applies only to browsers.
+  const api = { Authorization: `Bearer ${ctx.apiKey}` };
+  await step("a backend without Origin still needs the right key", async () => {
+    const wrong = await call(`/api/v1/prediction/${ctx.flowId}`, { method: "POST", headers: { Authorization: "Bearer ac_wrong" }, body: { chatId: ctx.chatId, humanInput: { type: "proceed" } } });
+    assert.equal(wrong.status, 401);
+  });
   await step("a stale action ID is refused with 409", async () => {
     const stale = await call(`/api/v1/prediction/${ctx.flowId}`, { method: "POST", headers: api, body: { chatId: ctx.chatId, humanInput: { type: "proceed", actionId: "not-the-action" } } });
     assert.equal(stale.status, 409);
@@ -177,7 +182,8 @@ async function accessChecks(ctx) {
 }
 
 async function abortCheck(ctx) {
-  const api = { Origin: PAGE_ORIGIN, Authorization: `Bearer ${ctx.apiKey}` };
+  // A backend call: the flow's key and no Origin header, as a server sends it. The domain list applies only to browsers.
+  const api = { Authorization: `Bearer ${ctx.apiKey}` };
   await step("abort ends a run that is waiting for input", async () => {
     const chatId = `gate-abort-${randomBytes(4).toString("hex")}`;
     const paused = await call(`/api/v1/prediction/${ctx.flowId}`, { method: "POST", headers: api, body: { question: "stop me", chatId } });

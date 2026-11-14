@@ -75,8 +75,8 @@ export async function runSandboxedCode(code: string, globals: Record<string, unk
   }
 
   const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(50, options.timeoutMs ?? DEFAULT_TIMEOUT_MS));
-  const module = await loadQuickJs();
-  const runtime = module.newRuntime();
+  const quickJs = await loadQuickJs();
+  const runtime = quickJs.newRuntime();
   runtime.setMemoryLimit(options.memoryBytes ?? DEFAULT_MEMORY_BYTES);
   runtime.setMaxStackSize(MAX_STACK_BYTES);
   const deadline = Date.now() + timeoutMs;

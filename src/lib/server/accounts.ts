@@ -8,7 +8,6 @@ import { getDatabase } from "@/lib/server/mongo";
 import type { Session } from "@/lib/server/session";
 
 const userCollectionName = "users";
-const workspaceCollectionName = "workspaces";
 const passwordRounds = 12;
 let accountIndexes: Promise<void> | undefined;
 

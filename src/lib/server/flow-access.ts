@@ -1,6 +1,6 @@
 import "server-only";
 
-import { clientIp, originAllowed, readFlowConfig, type FlowConfig } from "@/lib/agentflow/flow-config";
+import { clientIp, domainCheckPasses, originAllowed, readFlowConfig, type FlowConfig } from "@/lib/agentflow/flow-config";
 import type { FlowRecord } from "@/lib/agentflow/types";
 import { bearerToken, verifyFlowApiKey } from "@/lib/server/api-keys";
 import { AppError } from "@/lib/server/errors";
@@ -41,7 +41,9 @@ function corsHeadersFor(origin: string | null): Record<string, string> {
  * - The owner's signed-in session always may, with no domain or rate limits.
  * - Otherwise a flow with an assigned API key needs that key as a bearer token (401 if missing or wrong).
  * - A flow with no key is refused unless the owner made it public.
- * - Allowed domains are checked against the Origin header (403), then the per-flow, per-IP rate limit (429).
+ * - Allowed domains are checked against the Origin header (403). A request with a valid key and no
+ *   Origin is a server, not a browser, so the domain list does not apply to it.
+ * - Then the per-flow, per-IP rate limit (429).
  */
 export async function authorizeFlowRequest(request: Request, flowId: string, options: { rateLimit?: boolean } = {}): Promise<FlowAccess> {
   const flow = await getFlowById(flowId);
@@ -58,15 +60,17 @@ export async function authorizeFlowRequest(request: Request, flowId: string, opt
   const allowedOrigin = originAllowed(config, origin) || sameOrigin(request, origin);
   const corsHeaders = allowedOrigin ? corsHeadersFor(origin) : {};
 
+  let apiKeyVerified = false;
   if (config.apiKeyId) {
     if (!await verifyFlowApiKey(flow.workspaceId, config.apiKeyId, bearerToken(request))) {
       throw new FlowAccessError("Missing or invalid API key", 401, corsHeaders);
     }
+    apiKeyVerified = true;
   } else if (!config.isPublic) {
     throw new FlowAccessError("This flow is private. Assign an API key to it, or make it public, in its Configuration.", 401, corsHeaders);
   }
 
-  if (!allowedOrigin) {
+  if (!domainCheckPasses(config, origin, { sameOrigin: sameOrigin(request, origin), apiKeyVerified })) {
     throw new FlowAccessError(config.allowedDomainsMessage || "This domain is not allowed to use this flow", 403);
   }
 

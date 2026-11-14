@@ -42,7 +42,7 @@ Lead capture form,chat,could,yes,no,
 Input moderation,chat,could,yes,no,
 Post-processing function on the answer,chat,could,yes,no,
 Prediction API with streaming sessions and overrides,api,must,yes,yes,
-Prediction history field for caller-managed memory,api,should,yes,partial,check request schema
+Prediction history field for caller-managed memory,api,should,yes,yes,history replaces the stored session when sent
 Uploads in the prediction API,api,should,yes,no,
 Abort endpoint,api,must,yes,yes,
 Chat message list and delete API,api,should,yes,no,

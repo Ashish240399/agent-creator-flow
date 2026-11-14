@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyOverrides, clientIp, flowConfigSchema, normalizeOrigin, originAllowed, readFlowConfig } from "../src/lib/agentflow/flow-config.ts";
+import { applyOverrides, clientIp, domainCheckPasses, flowConfigSchema, normalizeOrigin, originAllowed, readFlowConfig } from "../src/lib/agentflow/flow-config.ts";
 import { API_KEY_PREFIX, bearerToken, generateApiKey, hashApiKey } from "../src/lib/server/api-keys.ts";
 
 const node = (id, nodeType, config = {}) => ({ id, type: "agentFlowNode", position: { x: 0, y: 0 }, data: { nodeType, label: id, config } });
@@ -89,4 +89,27 @@ test("client IP only trusts forwarding headers set by trusted proxies", () => {
   assert.equal(clientIp(headers, 1), "203.0.113.9");
   assert.equal(clientIp(headers, 2), "10.0.0.2");
   assert.equal(clientIp(new Headers({ "x-real-ip": "9.9.9.9" }), 1), "9.9.9.9");
+});
+
+test("allowed domains guard browsers; a server with the valid key and no Origin passes", () => {
+  const listed = { allowedDomains: ["https://shop.example.com"] };
+  const open = { allowedDomains: [] };
+  const browser = { sameOrigin: false, apiKeyVerified: false };
+  const withKey = { sameOrigin: false, apiKeyVerified: true };
+
+  // A listed browser origin passes, with or without a key.
+  assert.equal(domainCheckPasses(listed, "https://shop.example.com", browser), true);
+  // An unlisted browser origin is refused, even with the key: the list is what protects a widget.
+  assert.equal(domainCheckPasses(listed, "https://evil.example.net", withKey), false);
+  // No Origin: a server. Refused without a verified key, allowed with one.
+  assert.equal(domainCheckPasses(listed, null, browser), false);
+  assert.equal(domainCheckPasses(listed, null, withKey), true);
+  assert.equal(domainCheckPasses(listed, undefined, withKey), true);
+  // An empty Origin header is treated as no Origin.
+  assert.equal(domainCheckPasses(listed, "", withKey), true);
+  // The app's own pages always pass.
+  assert.equal(domainCheckPasses(listed, "https://app.example.org", { sameOrigin: true, apiKeyVerified: false }), true);
+  // Without a list, everything passes, as before.
+  assert.equal(domainCheckPasses(open, null, browser), true);
+  assert.equal(domainCheckPasses(open, "https://anywhere.example", browser), true);
 });

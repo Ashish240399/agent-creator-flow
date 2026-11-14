@@ -107,8 +107,7 @@ export function AssistantBuilder() {
     const requested = new URLSearchParams(window.location.search).get("id");
     const summary = assistants.find((item) => item.id === requested);
     if (summary) void open(summary);
-    // open is recreated every render; this runs once, when the list first arrives.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Runs once, when the list first arrives (guarded by the ref above).
   }, [assistants]);
 
   const startNew = () => {

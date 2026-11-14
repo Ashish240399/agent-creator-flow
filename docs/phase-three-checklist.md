@@ -47,7 +47,7 @@ PRD section 17 defines Phase 3 as: the API dialog, widget, SDKs, flow configurat
 | Assistant builder (5.1) | Done | Workspace → Assistants. A form for one Agent (name, description, model and key, instructions, knowledge, tools with approvals, memory, conversation starters) with a live chat beside it. An assistant is an ordinary flow (Start → Agent, `kind: "assistant"`), so the API, widget, MCP and Executions work the same. **Open on canvas** adds more steps; after that the form shows it as canvas-only. |
 | Gate | Passed | See below. |
 
-**Limits worth knowing.** Human Input and tools that need approval cannot run inside an Iteration or a subflow; validation flags this. When a flow has allowed domains, requests without an `Origin` header are refused (slice 1 behaviour), so a server resuming runs through the API must send an allowed `Origin` or the flow must have no domain list.
+**Limits worth knowing.** Human Input and tools that need approval cannot run inside an Iteration or a subflow; validation flags this. Allowed domains apply to browsers only: a request with the flow's valid API key and no `Origin` header is treated as a server and skips the list (B1, done 2026-11-14). An unlisted browser origin is still refused, with or without the key.
 
 ## Gate test
 
@@ -77,7 +77,7 @@ None of these have been clicked through in a browser yet. Use `npm run dev` with
 | T10 | Assistant builder | Create an assistant with a document store and a tool; chat with it on the right; reopen it; open it on the canvas, add a node, and come back. | It saves and chats; starter prompts appear; after the canvas edit the form says it is canvas-only. |
 | T11 | Stop across instances | Run two `next start` processes on different ports against the same database; start a long run on one and call the abort endpoint on the other. | The run stops within about 2 seconds. |
 | T12 | Deploy | Deploy a preview to Vercel and run `GATE_APP_URL=<preview URL> npm run gate`. | 14 checks pass, which also proves the QuickJS `.wasm` file ships with the functions. |
-| T13 | Lint | `npm run lint` | No errors. Lint has not been run on the Phase 3 code. |
+| T13 | Lint | `npm run lint` | **Passes, 2026-11-14.** `next lint` was never configured (it opened a setup prompt and is deprecated), so lint now runs the ESLint CLI with `eslint-config-next` (`eslint.config.mjs`). Fixed: a variable named `module` in the sandbox, an unused constant. The widget keeps its older-JavaScript style, with two TypeScript style rules off for `public/*.js`. |
 
 ### 2. Still to build or decide
 
@@ -85,7 +85,7 @@ Ordered by how much they matter. None of these block the gate.
 
 | # | Item | Why | Notes |
 |---|---|---|---|
-| B1 | Requests without `Origin` when a flow has allowed domains | Today they get 403, so a backend calling a key-protected flow with a domain list, including one resuming a paused run, must fake an `Origin` header. | Proposal: when a valid API key is sent, skip the domain check for requests with no `Origin` (browsers always send one). Change `authorizeFlowRequest` in `src/lib/server/flow-access.ts`, then update `scripts/gate-test.mjs`, which sends `Origin` on API calls only because of this. |
+| B1 | Requests without `Origin` when a flow has allowed domains | **Done 2026-11-14.** | `domainCheckPasses` in `src/lib/agentflow/flow-config.ts`, used by `authorizeFlowRequest`: a valid key with no `Origin` skips the domain list; an unlisted browser origin is still refused. Unit test in `test/phase-three-access.test.mjs`; `scripts/gate-test.mjs` now calls the API without `Origin` and checks a wrong key still gets 401. |
 | B2 | Automated browser test for the widget | The widget was checked once in jsdom from a scratch folder; that script is not in the repo. | Add Playwright (or jsdom as a dev dependency) and a test that loads a page on another origin, embeds the widget, pauses, approves and checks the answer. |
 | B3 | Markdown in widget answers | Answers show as plain text, so lists and links from the model look raw. | Render a safe subset (paragraphs, lists, code, bold, links with `rel="noopener"`) without `innerHTML` on model text. |
 | B4 | Publish the SDK | `packages/sdk` builds (`npx tsc -p packages/sdk`) but is not on npm. | Pick the package name and licence, add a CI build, publish. |
