@@ -14,6 +14,9 @@ export type FlowTemplate = {
   createdAt?: string;
 };
 
+/** What the gallery lists: everything but the graph, which is fetched on Preview or Use. */
+export type FlowTemplateSummary = Omit<FlowTemplate, "flowData"> & { nodeCount: number };
+
 export const MAX_TEMPLATE_USECASES = 6;
 export const MAX_USECASE_LENGTH = 30;
 
@@ -49,6 +52,21 @@ export function templateFlowData(flowData: FlowDefinition): FlowDefinition {
     return { ...node, data };
   });
   return copy;
+}
+
+/** Collapses runs of spaces and tabs, keeps at most one blank line, and trims. */
+export function normalizeDescription(text: string | undefined): string {
+  return (text ?? "").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** Nodes a person sees as steps: sticky notes are left out. */
+export function templateNodeCount(flowData: Pick<FlowDefinition, "nodes">): number {
+  return flowData.nodes.filter((node) => node.data?.nodeType !== "stickyNote").length;
+}
+
+export function summarizeTemplate(template: FlowTemplate): FlowTemplateSummary {
+  const { flowData, ...rest } = template;
+  return { ...rest, nodeCount: templateNodeCount(flowData) };
 }
 
 // Helpers for writing the built-in templates.

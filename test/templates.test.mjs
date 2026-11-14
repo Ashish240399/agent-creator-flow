@@ -14,8 +14,8 @@ test("every built-in is a valid flow with one Start and unique IDs", () => {
     assert.match(template.id, /^builtin-/);
     assert.ok(template.usecases.length >= 1 && template.builtIn, template.id);
   }
-  assert.equal(BUILT_IN_TEMPLATES.length, 4);
-  assert.equal(new Set(BUILT_IN_TEMPLATES.map((t) => t.id)).size, 4);
+  assert.equal(BUILT_IN_TEMPLATES.length, 6);
+  assert.equal(new Set(BUILT_IN_TEMPLATES.map((t) => t.id)).size, 6);
 });
 
 test("built-ins pass the validator; the RAG one only asks for a store", () => {
@@ -48,4 +48,14 @@ test("templateFlowData strips credentials and run status, and copies", () => {
   assert.equal(copy.nodes[0].data.config.model, "m");
   assert.equal(flow.nodes[0].data.config.credentialId, "c");
   assert.equal(flow.nodes[0].data.status, "FINISHED");
+});
+
+test("a node reached only through a Loop's jump is not reported as unreachable", () => {
+  const n = (id, nodeType, config = {}) => ({ id, position: { x: 0, y: 0 }, data: { nodeType, label: id, config } });
+  const flow = {
+    nodes: [n("start", "start"), n("loop", "loop", { loopBackTo: "retry", maxLoopCount: 2 }), n("retry", "directReply", { message: "again" }), n("orphan", "directReply", { message: "x" })],
+    edges: [{ source: "start", target: "loop" }],
+  };
+  const warnings = collectFlowIssues(flow).filter((issue) => issue.severity === "warning").map((issue) => issue.nodeId);
+  assert.deepEqual(warnings, ["orphan"]);
 });

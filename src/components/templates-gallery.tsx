@@ -10,11 +10,12 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { FlowTemplate } from "@/lib/agentflow/templates";
+import type { FlowTemplate, FlowTemplateSummary } from "@/lib/agentflow/templates";
+import type { FlowDefinition } from "@/lib/agentflow/types";
 import { cn } from "@/lib/utils";
 
 type Tab = "builtIn" | "custom";
-type Lists = { builtIn: FlowTemplate[]; custom: FlowTemplate[] };
+type Lists = { builtIn: FlowTemplateSummary[]; custom: FlowTemplateSummary[] };
 
 async function requestJson(url: string, init?: RequestInit) {
   const response = await fetch(url, init);
@@ -23,11 +24,12 @@ async function requestJson(url: string, init?: RequestInit) {
   return body;
 }
 
-function nodeCount(template: FlowTemplate): number {
-  return template.flowData.nodes.filter((node) => node.data?.nodeType !== "stickyNote").length;
+async function fetchGraph(id: string): Promise<FlowDefinition> {
+  const { template } = await requestJson(`/api/templates/${encodeURIComponent(id)}`, { cache: "no-store" }) as { template: FlowTemplate };
+  return template.flowData;
 }
 
-function matchesQuery(template: FlowTemplate, term: string): boolean {
+function matchesQuery(template: FlowTemplateSummary, term: string): boolean {
   if (!term) return true;
   return [template.name, template.description, ...template.usecases].some((text) => text.toLowerCase().includes(term));
 }
@@ -40,8 +42,9 @@ export function TemplatesGallery() {
   const [tab, setTab] = useState<Tab>("builtIn");
   const [query, setQuery] = useState("");
   const [usecase, setUsecase] = useState<string | null>(null);
-  const [previewing, setPreviewing] = useState<FlowTemplate | null>(null);
-  const [deleting, setDeleting] = useState<FlowTemplate | null>(null);
+  const [previewing, setPreviewing] = useState<FlowTemplateSummary | null>(null);
+  const [previewGraph, setPreviewGraph] = useState<{ id: string; flowData?: FlowDefinition; error?: string } | null>(null);
+  const [deleting, setDeleting] = useState<FlowTemplateSummary | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
   const [notice, setNotice] = useState("");
@@ -77,13 +80,22 @@ export function TemplatesGallery() {
   const chooseTab = (next: Tab) => { setTab(next); setUsecase(null); setError(null); };
   const clearFilters = () => { setQuery(""); setUsecase(null); };
 
-  const startFromTemplate = async (template: FlowTemplate) => {
+  const openPreview = (template: FlowTemplateSummary) => {
+    setError(null);
+    setPreviewing(template);
+    setPreviewGraph({ id: template.id });
+    fetchGraph(template.id)
+      .then((flowData) => setPreviewGraph((current) => (current?.id === template.id ? { id: template.id, flowData } : current)))
+      .catch((cause) => setPreviewGraph((current) => (current?.id === template.id ? { id: template.id, error: cause instanceof Error ? cause.message : "Could not load this template" } : current)));
+  };
+
+  const startFromTemplate = async (template: FlowTemplateSummary) => {
     setBusyId(template.id); setError(null); setNotice("");
     try {
       const { flow } = await requestJson("/api/flows", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: template.name, kind: "agentflow", description: template.description.slice(0, 500), flowData: template.flowData }),
+        body: JSON.stringify({ name: template.name, kind: "agentflow", description: template.description.slice(0, 500), flowData: previewGraph?.id === template.id && previewGraph.flowData ? previewGraph.flowData : await fetchGraph(template.id) }),
       });
       router.push(`/?flowId=${encodeURIComponent(flow.id)}`);
     } catch (cause) {
@@ -182,7 +194,7 @@ export function TemplatesGallery() {
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><LayoutTemplate aria-hidden="true" className="size-4" /></span>
           <div className="min-w-0 flex-1">
             <h2 className="truncate font-semibold" title={template.name}>{template.name}</h2>
-            <p className="text-xs text-muted-foreground">{nodeCount(template)} {nodeCount(template) === 1 ? "node" : "nodes"}</p>
+            <p className="text-xs text-muted-foreground">{template.nodeCount} {template.nodeCount === 1 ? "node" : "nodes"}</p>
           </div>
           {!template.builtIn && <Button aria-label={`Delete ${template.name}`} className="shrink-0 hover:text-destructive" disabled={busyId === template.id} onClick={() => { setError(null); setDeleting(template); }} size="icon-sm" title="Delete template" type="button" variant="ghost"><Trash2 aria-hidden="true" /></Button>}
         </div>
@@ -190,7 +202,7 @@ export function TemplatesGallery() {
         {template.usecases.length > 0 && <div className="mt-3 flex flex-wrap gap-1">{template.usecases.map((tag) => <Badge className="max-w-full truncate" key={tag} variant="secondary">{tag}</Badge>)}</div>}
         {error?.id === template.id && !deleting && <p className="mt-3 text-sm text-destructive" role="alert">{error.message}</p>}
         <div className="mt-auto flex flex-wrap justify-end gap-2 pt-4">
-          <Button onClick={() => { setError(null); setPreviewing(template); }} type="button" variant="outline"><Eye aria-hidden="true" /> Preview</Button>
+          <Button onClick={() => openPreview(template)} type="button" variant="outline"><Eye aria-hidden="true" /> Preview</Button>
           <UseButton busy={busyId === template.id} disabled={busyId !== null} name={template.name} onClick={() => void startFromTemplate(template)} />
         </div>
       </li>)}
@@ -201,14 +213,18 @@ export function TemplatesGallery() {
         {previewing && <>
           <DialogHeader>
             <DialogTitle className="pr-8 break-words">{previewing.name}</DialogTitle>
-            <DialogDescription>{previewing.description || "No description."}</DialogDescription>
+            <DialogDescription className="break-words whitespace-pre-line">{previewing.description || "No description."}</DialogDescription>
           </DialogHeader>
           <div className="h-[60vh] min-h-64 overflow-hidden rounded-lg border">
-            <FlowPreview flowData={previewing.flowData} />
+            {previewGraph?.flowData
+              ? <FlowPreview flowData={previewGraph.flowData} />
+              : previewGraph?.error
+                ? <div className="grid size-full place-items-center p-6 text-center text-sm text-destructive" role="alert">{previewGraph.error}</div>
+                : <div aria-busy="true" aria-label="Loading preview" className="size-full animate-pulse bg-muted/40" />}
           </div>
           {error?.id === previewing.id && <p className="text-sm text-destructive" role="alert">{error.message}</p>}
           <DialogFooter className="items-center sm:justify-between">
-            <p className="text-xs text-muted-foreground">{nodeCount(previewing)} nodes. You pick your own model key and stores after it opens.</p>
+            <p className="text-xs text-muted-foreground">{previewing.nodeCount} nodes. You pick your own model key and stores after it opens.</p>
             <UseButton busy={busyId === previewing.id} disabled={busyId !== null} name={previewing.name} onClick={() => void startFromTemplate(previewing)} />
           </DialogFooter>
         </>}

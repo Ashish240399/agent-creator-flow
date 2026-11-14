@@ -4,7 +4,7 @@ import { installFakeMongo } from "./fake-mongo.mjs";
 
 const collections = installFakeMongo();
 const { createFlow, deleteFlow } = await import("../src/lib/server/flows.ts");
-const { createTemplate, deleteTemplate, listTemplates } = await import("../src/lib/server/templates.ts");
+const { createTemplate, deleteTemplate, getTemplate, listTemplates } = await import("../src/lib/server/templates.ts");
 
 const flowData = () => ({
   nodes: [
@@ -22,8 +22,9 @@ test("save a flow as a template, then list it", async () => {
   assert.equal(template.builtIn, false);
   assert.doesNotMatch(JSON.stringify(template), /credentialId|FINISHED/);
   const listed = await listTemplates("ws-a");
-  assert.equal(listed.builtIn.length, 4);
+  assert.equal(listed.builtIn.length, 6);
   assert.equal(listed.custom[0].id, template.id);
+  assert.doesNotMatch(JSON.stringify(await getTemplate("ws-a", template.id)), /credentialId/);
   assert.equal(typeof listed.custom[0].createdAt, "string");
   assert.equal(listed.custom[0].workspaceId, undefined);
   assert.equal(listed.custom[0]._id, undefined);
@@ -67,4 +68,31 @@ test("bad input is refused", async () => {
   await assert.rejects(createTemplate("ws-a", { flowId: flow.id, name: "   " }), { name: "ZodError" });
   await assert.rejects(createTemplate("ws-a", { flowId: flow.id, name: "x".repeat(81) }), { name: "ZodError" });
   await assert.rejects(createTemplate("ws-a", { name: "no flow" }), { name: "ZodError" });
+});
+
+test("assistant flows cannot be saved as templates", async () => {
+  const flow = await createFlow("ws-a", { name: "Helper", kind: "assistant", flowData: flowData() });
+  await assert.rejects(createTemplate("ws-a", { flowId: flow.id, name: "x" }), { status: 400, message: "Only Agentflows can be saved as templates" });
+});
+
+test("description whitespace is tidied like the name", async () => {
+  const flow = await createFlow("ws-a", { name: "Source", flowData: flowData() });
+  const template = await createTemplate("ws-a", { flowId: flow.id, name: "T", description: "  one   two \n\n\n\n three  " });
+  assert.equal(template.description, "one two\n\nthree");
+});
+
+test("the list sends summaries; getTemplate sends one graph", async () => {
+  const flow = await createFlow("ws-sum", { name: "Source", flowData: flowData() });
+  const saved = await createTemplate("ws-sum", { flowId: flow.id, name: "Mine" });
+  const listed = await listTemplates("ws-sum");
+  for (const item of [...listed.builtIn, ...listed.custom]) {
+    assert.equal(item.flowData, undefined, item.id);
+    assert.ok(item.nodeCount >= 1, item.id);
+  }
+  assert.equal(listed.custom[0].nodeCount, 2);
+  const full = await getTemplate("ws-sum", saved.id);
+  assert.equal(full.flowData.nodes.length, 2);
+  assert.equal((await getTemplate("ws-sum", "builtin-support-router")).flowData.nodes.length, 5);
+  await assert.rejects(getTemplate("ws-other", saved.id), { status: 404, message: "Template not found" });
+  await assert.rejects(getTemplate("ws-sum", "builtin-nope"), { status: 404 });
 });

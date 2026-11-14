@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { BUILT_IN_TEMPLATES } from "@/lib/agentflow/templates/index";
-import { normalizeUsecases, templateFlowData, templateInputSchema, type FlowTemplate } from "@/lib/agentflow/templates";
+import { normalizeDescription, normalizeUsecases, summarizeTemplate, templateFlowData, templateInputSchema, templateNodeCount, type FlowTemplate, type FlowTemplateSummary } from "@/lib/agentflow/templates";
 import type { FlowDefinition } from "@/lib/agentflow/types";
 import { AppError } from "@/lib/server/errors";
 import { getFlow } from "@/lib/server/flows";
@@ -15,6 +15,7 @@ type CustomTemplateRecord = {
   description: string;
   usecases: string[];
   flowData: FlowDefinition;
+  nodeCount: number;
   createdAt: Date;
 };
 
@@ -43,10 +44,25 @@ function toTemplate(record: CustomTemplateRecord): FlowTemplate {
   };
 }
 
-/** The built-in patterns, and the workspace's own templates newest first. */
-export async function listTemplates(workspaceId: string): Promise<{ builtIn: FlowTemplate[]; custom: FlowTemplate[] }> {
-  const records = await (await templateCollection()).find({ workspaceId }, { projection: { _id: 0 } }).sort({ createdAt: -1 }).limit(500).toArray();
-  return { builtIn: structuredClone(BUILT_IN_TEMPLATES), custom: records.map(toTemplate) };
+/** The built-in patterns, and the workspace's own templates newest first, without their graphs. */
+export async function listTemplates(workspaceId: string): Promise<{ builtIn: FlowTemplateSummary[]; custom: FlowTemplateSummary[] }> {
+  const records = await (await templateCollection()).find({ workspaceId }, { projection: { _id: 0, flowData: 0 } }).sort({ createdAt: -1 }).limit(500).toArray();
+  return {
+    builtIn: BUILT_IN_TEMPLATES.map(summarizeTemplate),
+    custom: records.map((record) => ({
+      id: record.id, name: record.name, description: record.description, usecases: record.usecases, builtIn: false,
+      nodeCount: record.nodeCount ?? 0, createdAt: new Date(record.createdAt).toISOString(),
+    })),
+  };
+}
+
+/** One template with its graph: a built-in, or one of the workspace's own. */
+export async function getTemplate(workspaceId: string, templateId: string): Promise<FlowTemplate> {
+  const builtIn = BUILT_IN_TEMPLATES.find((template) => template.id === templateId);
+  if (builtIn) return structuredClone(builtIn);
+  const record = await (await templateCollection()).findOne({ workspaceId, id: templateId }, { projection: { _id: 0 } });
+  if (!record) throw new AppError("Template not found", 404);
+  return toTemplate(record);
 }
 
 /** Saves a copy of one of the workspace's flows as a template, without credentials or deployment settings. */
@@ -54,13 +70,17 @@ export async function createTemplate(workspaceId: string, input: unknown): Promi
   const parsed = templateInputSchema.parse(input);
   const flow = await getFlow(workspaceId, parsed.flowId);
   if (!flow) throw new AppError("Flow not found", 404);
+  // Use template always makes an Agentflow; assistants open in their own builder.
+  if (flow.kind === "assistant") throw new AppError("Only Agentflows can be saved as templates", 400);
+  const flowData = templateFlowData(flow.flowData);
   const record: CustomTemplateRecord = {
     id: randomUUID(),
     workspaceId,
     name: parsed.name.replace(/\s+/g, " "),
-    description: parsed.description ?? "",
+    description: normalizeDescription(parsed.description),
     usecases: normalizeUsecases(parsed.usecases),
-    flowData: templateFlowData(flow.flowData),
+    flowData,
+    nodeCount: templateNodeCount(flowData),
     createdAt: new Date(),
   };
   await (await templateCollection()).insertOne(record);

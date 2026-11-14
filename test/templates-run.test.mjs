@@ -85,10 +85,46 @@ test("RAG template answers when the passages fit", async (t) => {
 
 test("RAG template rewrites and searches again twice, then says nothing was found", async (t) => {
   let rewrites = 0;
-  fakeModel(t, (system) => (isChooser(system) ? "0" : system.startsWith("Rewrite") ? `query ${++rewrites}` : "ANSWER"));
+  const calls = fakeModel(t, (system) => (isChooser(system) ? "0" : system.startsWith("Rewrite") ? `query ${++rewrites}` : "ANSWER"));
   const queries = [];
   const flowData = withKey(template("builtin-rag-rewrite-loop").flowData, { "retriever-1": { storeIds: ["store-a"] } });
   const result = await runAgentflow({ ...base, flowData, question: "refund policy?", retrieveChunks: async (_ids, query) => { queries.push(query); return []; } });
   assert.deepEqual(queries, ["refund policy?", "query 1", "query 2"]);
+  const rewriteInputs = calls.filter((call) => call.system.startsWith("Rewrite")).map((call) => call.input);
+  assert.equal(rewriteInputs.length, 2, "no rewrite runs after the last search");
+  assert.match(rewriteInputs[0], /refund policy\?/);
+  assert.match(rewriteInputs[1], /query 1/, "the second rewrite knows what was already tried");
   assert.equal(result.text, "I could not find this in the documents I have. Try asking in a different way, or contact the team directly.");
+});
+
+test("deep research splits the question, researches each part, then writes one report", async (t) => {
+  t.mock.method(ChatOpenAI.prototype, "withStructuredOutput", () => ({ invoke: async () => ({ questions: ["Who uses it?", "What does it cost?"] }) }));
+  const calls = fakeModel(t, (system, input) => (system.startsWith("You research") ? `FINDING(${input})` : `REPORT from: ${input}`));
+  const result = await runAgentflow({ ...base, flowData: withKey(template("builtin-deep-research").flowData), question: "Should we adopt tool X?" });
+  const research = calls.filter((call) => call.system.startsWith("You research")).map((call) => call.input);
+  assert.deepEqual(research, ["Who uses it?", "What does it cost?"]);
+  const report = calls.at(-1).input;
+  assert.match(report, /Should we adopt tool X\?/);
+  assert.match(report, /FINDING\(Who uses it\?\)/);
+  assert.match(report, /FINDING\(What does it cost\?\)/);
+  assert.match(result.text, /^REPORT from:/);
+});
+
+test("supervisor sends work to the researcher and the writer, then delivers with their notes", async (t) => {
+  const choices = ["1", "2", "0"];
+  const calls = fakeModel(t, (system) => (isChooser(system) ? choices.shift() : system.startsWith("You are the researcher") ? "RESEARCH NOTES" : system.startsWith("You are the writer") ? "DRAFT ANSWER" : "DELIVERED"));
+  const result = await runAgentflow({ ...base, flowData: withKey(template("builtin-supervisor-workers").flowData), question: "Explain our refund rules" });
+  assert.deepEqual(ran(result).filter((id) => id !== "start-1" && id !== "conditionAgent-1" && !id.startsWith("loop")), ["agent-1", "agent-2", "llm-1"]);
+  const supervisorInputs = calls.filter((call) => isChooser(call.system)).map((call) => call.input);
+  assert.match(supervisorInputs[1], /RESEARCH NOTES/, "the supervisor sees the work done so far");
+  assert.match(calls.at(-1).input, /RESEARCH NOTES[\s\S]*DRAFT ANSWER/);
+  assert.equal(result.text, "DELIVERED");
+});
+
+test("supervisor stops handing out work after the round limit", async (t) => {
+  let research = 0;
+  fakeModel(t, (system) => (isChooser(system) ? "1" : system.startsWith("You are the researcher") ? `notes ${++research}` : "DELIVERED"));
+  const result = await runAgentflow({ ...base, flowData: withKey(template("builtin-supervisor-workers").flowData), question: "Q" });
+  assert.equal(research, 3, "the first round plus two repeats");
+  assert.equal(result.text, "DELIVERED");
 });

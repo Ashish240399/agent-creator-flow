@@ -32,6 +32,7 @@ import {
   LoaderCircle,
   MessageSquareText,
   SlidersHorizontal,
+  BookmarkPlus,
   ThumbsDown,
   ThumbsUp,
   PanelLeftClose,
@@ -50,6 +51,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { AuthDialog } from "@/components/auth-dialog";
 import { FlowConfigDialog } from "@/components/flow-config-dialog";
+import { SaveTemplateDialog } from "@/components/save-template-dialog";
 import { DEFAULT_FLOW_CONFIG, type FlowConfig } from "@/lib/agentflow/flow-config";
 import { FlowNode, nodeMetadata, statusDotClasses, type CanvasNode, type FlowNodeData, type NodeKind, type NodeRunStatus } from "@/components/flow-nodes";
 import { NodeSettings, type EdgeHandleRemap } from "@/components/node-settings";
@@ -326,6 +328,8 @@ export function AgentBuilder() {
   useEffect(() => { setChatId((current) => current || crypto.randomUUID()); }, []);
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
+  const [templateFlow, setTemplateFlow] = useState<{ id: string; name: string } | null>(null);
+  const [savedTemplateName, setSavedTemplateName] = useState("");
   // Whether the server lets flows fall back to its own model keys (ALLOW_SERVER_MODEL_KEYS).
   const [serverModelKeys, setServerModelKeys] = useState(false);
   const [flowConfig, setFlowConfig] = useState<FlowConfig>(DEFAULT_FLOW_CONFIG);
@@ -704,6 +708,14 @@ export function AgentBuilder() {
     if (id) setConfigOpen(true);
   };
 
+  /** Saves the canvas first, so the template is what the person sees, then asks how to list it. */
+  const openSaveAsTemplate = async () => {
+    if (!user) { setAuthOpen(true); return; }
+    setSavedTemplateName("");
+    const id = await saveFlow();
+    if (id) setTemplateFlow({ id, name: flowName });
+  };
+
   const sendFeedback = async (message: ChatMessage, rating: "THUMBS_UP" | "THUMBS_DOWN") => {
     if (!flowId || !message.chatMessageId) return;
     setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, feedback: rating } : item)));
@@ -792,6 +804,9 @@ export function AgentBuilder() {
             <Play aria-hidden="true" />
             <span className="hidden sm:inline">Test flow</span>
           </Button>
+          <Button aria-label="Save as template" className="max-[720px]:hidden" disabled={saveState === "saving"} onClick={() => void openSaveAsTemplate()} size="icon" title="Save as template: reuse this flow from Templates" type="button" variant="ghost">
+            <BookmarkPlus aria-hidden="true" />
+          </Button>
           <Button aria-label="Configuration" className="max-[720px]:hidden" onClick={() => void openConfiguration()} size="icon" title="Configuration: API key, domains, rate limit, overrides and API code" type="button" variant="ghost">
             <SlidersHorizontal aria-hidden="true" />
           </Button>
@@ -805,6 +820,16 @@ export function AgentBuilder() {
           <span><strong className="font-semibold text-primary">Preview workspace</strong> — edit the canvas now. Sign in and configure MongoDB and OpenAI to save and run it.</span>
           <Button className="ml-auto shrink-0 px-1 text-xs" onClick={() => setAuthOpen(true)} type="button" variant="link">
             Set up workspace <ArrowRight aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+
+      {savedTemplateName && (
+        <div className="absolute top-[112px] left-1/2 z-40 flex min-h-9 max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-emerald-500/30 bg-card px-3 py-2 text-xs shadow-lg" role="status">
+          <span className="min-w-0 break-words">Saved &ldquo;{savedTemplateName}&rdquo; as a template.</span>
+          <Link className="shrink-0 font-medium text-primary hover:underline" href="/workspace/templates">Open Templates</Link>
+          <Button aria-label="Dismiss message" className="ml-1 size-6 shrink-0" onClick={() => setSavedTemplateName("")} size="icon" type="button" variant="ghost">
+            <X aria-hidden="true" />
           </Button>
         </div>
       )}
@@ -1295,6 +1320,7 @@ export function AgentBuilder() {
           variables={workspaceVariables.map((variable) => variable.name)}
         />
       )}
+      <SaveTemplateDialog flow={templateFlow} onOpenChange={(open) => { if (!open) setTemplateFlow(null); }} onSaved={(template) => setSavedTemplateName(template.name)} open={Boolean(templateFlow)} />
       <AuthDialog open={authOpen} onClose={() => setAuthOpen(false)} onAuthenticated={(email) => {
         setUser({ email });
         setAuthOpen(false);
