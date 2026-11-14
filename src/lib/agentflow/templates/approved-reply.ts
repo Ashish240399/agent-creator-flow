@@ -12,7 +12,7 @@ export const approvedReplyTemplate: FlowTemplate = {
       templateNode("start-1", "start", "Start", 0, 240, { ephemeralMemory: false, flowState: [] }),
       templateNode("llm-1", "llm", "Draft", 340, 240, modelConfig("Write a short, friendly reply to the message below. Output only the reply.", { inputMessage: "{{ question }}" })),
       templateNode("humanInput-1", "humanInput", "Review the draft", 680, 240, { description: "Check this draft before it goes out:\n\n{{ input }}", enableFeedback: true }),
-      templateNode("llm-2", "llm", "Final reply", 1020, 80, modelConfig("You finish reply drafts. Apply any notes the reviewer gave, keep everything else as it is, and output only the final reply.")),
+      templateNode("llm-2", "llm", "Final reply", 1020, 80, modelConfig("You finish reply drafts. Apply any notes the reviewer gave, keep everything else as it is, and output only the final reply.", { inputMessage: "Draft:\n{{ llm-1.output }}\n\nReviewer notes (may be empty):\n{{ input }}" })),
       templateNode("directReply-1", "directReply", "Draft discarded", 1020, 400, { message: "The draft was not approved, so nothing was sent." }),
     ],
     edges: [
