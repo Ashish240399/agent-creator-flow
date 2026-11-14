@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "node --loader ./test/ts-loader.mjs --test test/*.test.mjs",
-    "gate": "node scripts/gate-test.mjs"
+    "gate": "node scripts/gate-test.mjs",
+    "build:widget": "node scripts/build-widget-markdown.mjs"
   },
   "engines": {
     "node": ">=20"

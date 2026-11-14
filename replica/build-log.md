@@ -3,6 +3,7 @@
 | screen | date | status | missing | harder than expected |
 | --- | --- | --- | --- | --- |
 | S01 Flows list | 2026-11-14 | done | Importing Flowise's own JSON (needs a node-type mapping; phase 5). Flow categories (could-have). | An `sr-only` table header escaped the scrolling wrapper (absolute position with no positioned ancestor) and made the page 641px wide on phones. Fixed with `relative` on the wrapper. Base UI's `Button render={<Link/>}` emits `<a role="button">`, so real links are used for navigation on this screen. |
+| M2 Markdown in chat (S04, S13) | 2026-11-14 | done | Syntax highlighting in code blocks (copy only for now). | The first parser was cubic on input like `*a *a *a…` and hung: a denial-of-service hole a single answer could trigger. Rewritten as one bounded linear scan per marker, with a test of pathological inputs. Also found and fixed a pre-existing hydration mismatch in the builder: the chat session ID was made with `crypto.randomUUID()` during render, so server and browser differed and React re-rendered the whole builder on every load (React error #418). |
 
 ## How S01 was verified
 
@@ -10,3 +11,9 @@
 - `test/flows-data.test.mjs` (6): rename, duplicate and workspace isolation against an in-memory stand-in for MongoDB.
 - Browser, 17 checks (Chromium, real Next.js app, `/api/flows*` mocked in the browser): every state (loading, empty, filled, no match, error, signed out), rename by keyboard only, Escape, duplicate, export download, delete with Keep it, import good and bad files, the 2 MB limit, 390px with no sideways scroll, dark mode, no console errors. Screenshots in `replica/clone-screens/`.
 - **Not run:** the routes against a real database. This cloud session can't reach MongoDB Atlas (its network blocks the MongoDB protocol). Run `npm run dev` locally and try the five actions once.
+
+## How M2 was verified
+
+- `test/markdown.test.mjs` (21): every element, things that only look like Markdown (snake_case, `2 * 3`), unsafe links (`javascript:`, `data:`, relative, `//host`), raw HTML stays text, input caps, pathological inputs under time limits, depth limit.
+- `test/widget-markdown.test.mjs` (3): the widget's copy is current; the widget's ES5 parser returns the same tree as the TypeScript one; the widget only writes its own icons with `innerHTML`.
+- Browser, 4 checks against a **production build** (`next start`), 3 runs in a row with no console errors: a streamed answer in the test chat (light and dark), and the widget embedded on another origin (desktop, and 390px dark with no sideways scroll). No script ran: no alert dialog opened. Copy puts the code on the clipboard. The 17 S01 checks still pass on the same build.

@@ -54,6 +54,7 @@ import { FlowNode, nodeMetadata, statusDotClasses, type CanvasNode, type FlowNod
 import { NodeSettings, type EdgeHandleRemap } from "@/components/node-settings";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
+import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -317,7 +318,10 @@ export function AgentBuilder() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
-  const [chatId, setChatId] = useState(() => crypto.randomUUID());
+  // Made in the browser after mount: a random ID created during render would differ between the
+  // server HTML and the client, a hydration mismatch that makes React re-render the whole builder.
+  const [chatId, setChatId] = useState("");
+  useEffect(() => { setChatId((current) => current || crypto.randomUUID()); }, []);
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   // Whether the server lets flows fall back to its own model keys (ALLOW_SERVER_MODEL_KEYS).
@@ -1070,7 +1074,7 @@ export function AgentBuilder() {
                   <span className="size-1.5 rounded-full bg-emerald-500" />
                   Agentflow
                 </Badge>
-                <span className="font-mono" title={`Chat session ${chatId}. Clear the chat to start a new one.`}>session {chatId.slice(0, 8)}</span>
+                {chatId && <span className="font-mono" title={`Chat session ${chatId}. Clear the chat to start a new one.`}>session {chatId.slice(0, 8)}</span>}
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
                 {messages.length === 0 ? (
@@ -1105,7 +1109,8 @@ export function AgentBuilder() {
                           <RunSteps executionId={message.executionId} steps={message.steps} />
                         )}
                         <div className={cn(
-                          "whitespace-pre-wrap wrap-break-word rounded-xl border px-3 py-2 text-xs leading-relaxed",
+                          "min-w-0 wrap-break-word rounded-xl border px-3 py-2 text-xs leading-relaxed",
+                          (message.role === "user" || message.outcome) && "whitespace-pre-wrap",
                           message.role === "user"
                             ? "rounded-tr-sm border-primary bg-primary text-primary-foreground"
                             : message.outcome === "error"
@@ -1114,7 +1119,9 @@ export function AgentBuilder() {
                                 ? "rounded-tl-sm bg-muted/50 text-muted-foreground italic"
                                 : "rounded-tl-sm bg-muted/50 text-foreground"
                         )}>
-                          {message.text || (chatBusy && message.role === "assistant" ? <LoaderCircle aria-label="Agent is responding" className="size-4 animate-spin text-primary" /> : "")}
+                          {message.role === "assistant" && !message.outcome && message.text
+                            ? <Markdown text={message.text} />
+                            : message.text || (chatBusy && message.role === "assistant" ? <LoaderCircle aria-label="Agent is responding" className="size-4 animate-spin text-primary" /> : "")}
                         </div>
                         {message.role === "assistant" && message.action && (
                           <ActionPrompt action={message.action} answered={message.answered} disabled={chatBusy} onAnswer={(type, feedback) => void answerAction(message, type, feedback)} />
