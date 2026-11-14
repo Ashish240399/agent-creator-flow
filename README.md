@@ -66,6 +66,8 @@ Use `AgentStudio.init({ flowId, mode: "full", target: "#chat", theme: { primaryC
 
 Run `npm run gate` against a test deployment (`GATE_APP_URL=…`) to check the Phase 3 gate. It creates a throwaway account.
 
+Run `npm run e2e` against a running app (`E2E_APP_URL=…`, default `http://localhost:3000`) to check the Flows list and Conversations against its real database: create, rename, duplicate, export, import and delete a flow, chat with it, rate an answer, filter, read, export and delete conversations, and check that another account sees none of it. It creates two throwaway accounts and deletes the flows it made. It needs no model key.
+
 
 
 1. Start the app with MongoDB, a usable OpenAI API key or workspace credential, `CREDENTIALS_ENCRYPTION_KEY`, and the exact public hostnames for the two remote tools in `OUTBOUND_ALLOWED_HOSTS`.
