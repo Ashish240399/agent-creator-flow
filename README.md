@@ -68,6 +68,8 @@ Run `npm run gate` against a test deployment (`GATE_APP_URL=…`) to check the P
 
 Run `npm run e2e` against a running app (`E2E_APP_URL=…`, default `http://localhost:3000`) to check the Flows list and Conversations against its real database: create, rename, duplicate, export, import and delete a flow, chat with it, rate an answer, filter, read, export and delete conversations, and check that another account sees none of it. It creates two throwaway accounts and deletes the flows it made. It needs no model key.
 
+Run `npm run e2e:browser` to watch the same journey in a real browser window: it opens your installed Chrome or Edge and clicks through the Flows list, the builder's test chat (Markdown and Copy code), Conversations (transcript, filters, export, delete), a phone-width check and dark mode, naming each step in a banner at the bottom of the page. A screenshot of every step goes to `e2e-screens/`. `E2E_HEADLESS=1 E2E_SLOWMO=0` runs it fast without a window.
+
 
 
 1. Start the app with MongoDB, a usable OpenAI API key or workspace credential, `CREDENTIALS_ENCRYPTION_KEY`, and the exact public hostnames for the two remote tools in `OUTBOUND_ALLOWED_HOSTS`.

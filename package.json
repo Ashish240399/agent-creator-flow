@@ -12,6 +12,7 @@
     "test": "node --loader ./test/ts-loader.mjs --test test/*.test.mjs",
     "gate": "node scripts/gate-test.mjs",
     "e2e": "node scripts/e2e-flows.mjs",
+    "e2e:browser": "node scripts/e2e-browser.mjs",
     "build:widget": "node scripts/build-widget-markdown.mjs"
   },
   "engines": {
@@ -56,6 +57,7 @@
     "@types/turndown": "^5.0.6",
     "eslint": "^9.39.5",
     "eslint-config-next": "^15.5.29",
+    "playwright": "^1.63.0",
     "postcss": "^8.5.32",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3"
