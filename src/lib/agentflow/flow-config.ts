@@ -16,6 +16,11 @@ export const OVERRIDABLE_PARAMS: Record<string, { param: string; label: string }
 
 const domainSchema = z.string().trim().min(1).max(253);
 
+/** Only https links and images: the widget runs on other people's pages. */
+const httpsUrl = z.string().trim().max(500).refine((value) => {
+  try { return new URL(value).protocol === "https:" && value.startsWith("https://"); } catch { return false; }
+}, "Use an https:// address");
+
 export const flowConfigSchema = z.object({
   /** Assigning a key makes the prediction endpoint require Authorization: Bearer <key>. */
   apiKeyId: z.string().uuid().optional(),
@@ -44,6 +49,12 @@ export const flowConfigSchema = z.object({
     welcomeMessage: z.string().trim().max(1000).default(""),
     placeholder: z.string().trim().max(120).default(""),
     primaryColor: z.union([z.string().regex(/^#[0-9a-fA-F]{6}$/), z.literal("")]).default(""),
+    /** A line under the composer, for example your company name, optionally linked. */
+    footerText: z.string().trim().max(120).default(""),
+    footerLink: z.union([httpsUrl, z.literal("")]).default(""),
+    showPoweredBy: z.boolean().default(true),
+    /** An image for the popup's launcher button instead of the chat icon. */
+    launcherIconUrl: z.union([httpsUrl, z.literal("")]).default(""),
   }).default({}),
 });
 

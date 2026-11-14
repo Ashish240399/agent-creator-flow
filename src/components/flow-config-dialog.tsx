@@ -212,6 +212,12 @@ export function FlowConfigDialog({ open, onOpenChange, flowId, flowName, nodes, 
                 </div>
                 <div className="grid gap-1"><Label htmlFor="chatbot-welcome">Welcome message</Label><Textarea className="min-h-16" id="chatbot-welcome" maxLength={1000} onChange={(event) => setChatbot({ welcomeMessage: event.target.value })} placeholder="Hi! Ask me anything about your order." value={chatbot.welcomeMessage} /></div>
                 <div className="grid gap-1"><Label htmlFor="chatbot-placeholder">Input placeholder</Label><Input id="chatbot-placeholder" maxLength={120} onChange={(event) => setChatbot({ placeholder: event.target.value })} placeholder="Type a message" value={chatbot.placeholder} /></div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid gap-1"><Label htmlFor="chatbot-footer-text">Footer text</Label><Input id="chatbot-footer-text" maxLength={120} onChange={(event) => setChatbot({ footerText: event.target.value })} placeholder="Acme support" value={chatbot.footerText} /></div>
+                  <div className="grid gap-1"><Label htmlFor="chatbot-footer-link">Footer link</Label><Input id="chatbot-footer-link" maxLength={500} onChange={(event) => setChatbot({ footerLink: event.target.value })} placeholder="https://example.com/help" type="url" value={chatbot.footerLink} /></div>
+                </div>
+                <div className="grid gap-1"><Label htmlFor="chatbot-launcher-icon">Launcher icon</Label><Input id="chatbot-launcher-icon" maxLength={500} onChange={(event) => setChatbot({ launcherIconUrl: event.target.value })} placeholder="https://example.com/logo.png (square, shown in the round button)" type="url" value={chatbot.launcherIconUrl} /></div>
+                <label className="flex items-center justify-between gap-3 text-sm" htmlFor="chatbot-powered-by"><span>Show &ldquo;Powered by Agent Creator&rdquo;</span><Switch checked={chatbot.showPoweredBy} id="chatbot-powered-by" onCheckedChange={(checked) => setChatbot({ showPoweredBy: checked })} /></label>
                 <p className="text-xs text-muted-foreground">Defaults for the agentstudio widget; the embed code can override them. {publicPage ? <>Public page: <a className="text-primary underline" href={publicPage} rel="noopener" target="_blank">{publicPage}</a></> : "Make the flow public without a key to get a shareable chatbot page."}</p>
               </div>
             </TabsContent>

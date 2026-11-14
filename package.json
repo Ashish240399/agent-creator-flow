@@ -14,6 +14,7 @@
     "e2e": "node scripts/e2e-flows.mjs",
     "e2e:browser": "node scripts/e2e-browser.mjs",
     "test:widget": "node scripts/widget-browser.mjs",
+    "test:python": "cd packages/sdk-python && python3 -m unittest discover -s tests",
     "build:widget": "node scripts/build-widget-markdown.mjs"
   },
   "engines": {

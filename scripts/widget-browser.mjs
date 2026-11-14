@@ -24,6 +24,7 @@ const widget = readFileSync(new URL("../public/agentstudio.js", import.meta.url)
 
 const requests = [];
 let allowPage = true;
+let iconUrl = "";
 
 const sse = (res, frames) => {
   res.writeHead(200, { "Content-Type": "text/event-stream", "Access-Control-Allow-Origin": PAGE });
@@ -43,7 +44,7 @@ const api = createServer(async (req, res) => {
 
   if (req.url === `/api/v1/public-chatbotConfig/${FLOW}`) {
     if (!allowPage) return json(403, { message: "This site is not allowed to use this chat." });
-    return json(200, { title: "Support", welcomeMessage: "Hi! Ask me anything.", placeholder: "Ask about your order", starterPrompts: ["Where is my order?"], chatFeedback: true, primaryColor: "#0f766e" });
+    return json(200, { title: "Support", welcomeMessage: "Hi! Ask me anything.", placeholder: "Ask about your order", starterPrompts: ["Where is my order?"], chatFeedback: true, primaryColor: "#0f766e", footerText: "Acme help centre", footerLink: "https://acme.example/help", showPoweredBy: true, launcherIconUrl: iconUrl });
   }
   if (req.url === `/api/v1/prediction/${FLOW}`) {
     if (body.humanInput) {
@@ -161,6 +162,23 @@ await check("phone width in dark mode: the panel fits the screen", async (page) 
   assert.ok(box.x >= 0 && box.x + box.width <= 390, `panel spans ${box.x}..${box.x + box.width}`);
   assert.ok(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "page scrolls sideways");
 }, { viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+
+await check("the footer shows your linked text and Powered by; a custom launcher icon is used", async (page) => {
+  iconUrl = "https://acme.example/icon.png";
+  await page.route("https://acme.example/icon.png", (route) => route.fulfill({ status: 200, contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="34" height="34"><circle cx="17" cy="17" r="17" fill="orange"/></svg>' }));
+  await page.goto(PAGE);
+  const launcher = page.getByRole("button", { name: "Open chat" });
+  await launcher.locator("img").waitFor();
+  assert.equal(await launcher.locator("img").getAttribute("src"), "https://acme.example/icon.png");
+  await launcher.click();
+  const link = page.getByRole("link", { name: "Acme help centre" });
+  assert.equal(await link.getAttribute("href"), "https://acme.example/help");
+  assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+  await page.getByText("Powered by Agent Creator").waitFor();
+  await page.getByRole("button", { name: "Close chat" }).first().click();
+  await launcher.locator("img").waitFor();
+  iconUrl = "";
+});
 
 await check("a page the flow does not allow sees the refusal message", async (page) => {
   allowPage = false;

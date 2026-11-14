@@ -25,6 +25,10 @@ export async function GET(request: Request, { params }: Context) {
       welcomeMessage: chatbot.welcomeMessage,
       placeholder: chatbot.placeholder,
       primaryColor: chatbot.primaryColor,
+      footerText: chatbot.footerText,
+      footerLink: chatbot.footerLink,
+      showPoweredBy: chatbot.showPoweredBy,
+      launcherIconUrl: chatbot.launcherIconUrl,
       starterPrompts,
       chatFeedback,
     }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
