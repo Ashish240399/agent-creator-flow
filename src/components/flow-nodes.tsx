@@ -3,6 +3,8 @@
 import { Handle, NodeResizer, Position, useUpdateNodeInternals, type Node, type NodeProps } from "@xyflow/react";
 import { useEffect } from "react";
 import {
+  PROCEED_HANDLE,
+  REJECT_HANDLE,
   conditionHandle,
   conditionRules,
   ELSE_HANDLE,
@@ -15,7 +17,7 @@ import { cn } from "@/lib/utils";
 
 export type { NodeKind };
 
-export type NodeRunStatus = "INPROGRESS" | "FINISHED" | "ERROR" | "STOPPED" | "TERMINATED" | "TIMEOUT";
+export type NodeRunStatus = "INPROGRESS" | "FINISHED" | "ERROR" | "STOPPED" | "TERMINATED" | "TIMEOUT" | "WAITING";
 
 export type FlowNodeData = {
   nodeType: NodeKind;
@@ -33,7 +35,7 @@ export const nodeMetadata: Record<NodeKind, { tag: string; eyebrow: string; help
   llm: { tag: "LM", eyebrow: "LANGUAGE MODEL", helper: "Generates a response", title: "LLM" },
   condition: { tag: "IF", eyebrow: "BRANCH", helper: "Routes by a condition", title: "Condition" },
   directReply: { tag: "↗", eyebrow: "RESPONSE", helper: "Returns a fixed message", title: "Direct Reply" },
-  customFunction: { tag: "ƒ", eyebrow: "CODE", helper: "Sandbox required", title: "Custom Function" },
+  customFunction: { tag: "ƒ", eyebrow: "CODE", helper: "Runs JavaScript in a sandbox", title: "Custom Function" },
   retriever: { tag: "KB", eyebrow: "KNOWLEDGE", helper: "Searches document stores", title: "Retriever" },
   tool: { tag: "TL", eyebrow: "TOOL", helper: "Runs a selected action", title: "Tool" },
   http: { tag: "↔", eyebrow: "HTTP", helper: "Calls an HTTPS endpoint", title: "HTTP" },
@@ -41,6 +43,7 @@ export const nodeMetadata: Record<NodeKind, { tag: string; eyebrow: string; help
   loop: { tag: "↺", eyebrow: "LOOP", helper: "Repeats bounded steps", title: "Loop" },
   executeFlow: { tag: "↗", eyebrow: "SUBFLOW", helper: "Runs another flow", title: "Execute Flow" },
   iteration: { tag: "[]", eyebrow: "ITERATION", helper: "Runs its children for each item", title: "Iteration" },
+  humanInput: { tag: "✋", eyebrow: "HUMAN IN THE LOOP", helper: "Pauses until a person decides", title: "Human Input" },
   stickyNote: { tag: "✎", eyebrow: "NOTE", helper: "Canvas note, never runs", title: "Sticky Note" },
 };
 
@@ -58,6 +61,7 @@ const nodeAccentClasses: Record<NodeKind, string> = {
   loop: "flow-node--loop",
   executeFlow: "flow-node--executeFlow",
   iteration: "flow-node--iteration",
+  humanInput: "flow-node--humanInput",
   stickyNote: "flow-node--stickyNote",
 };
 
@@ -75,6 +79,7 @@ export const nodeIconClasses: Record<NodeKind, string> = {
   loop: "bg-indigo-500/10 text-indigo-700 ring-1 ring-indigo-500/20 dark:text-indigo-300",
   executeFlow: "bg-purple-500/10 text-purple-700 ring-1 ring-purple-500/20 dark:text-purple-300",
   iteration: "bg-sky-500/10 text-sky-700 ring-1 ring-sky-500/20 dark:text-sky-300",
+  humanInput: "bg-pink-500/10 text-pink-700 ring-1 ring-pink-500/20 dark:text-pink-300",
   stickyNote: "bg-yellow-500/15 text-yellow-800 ring-1 ring-yellow-500/25 dark:text-yellow-200",
 };
 
@@ -85,6 +90,7 @@ export const statusDotClasses: Record<NodeRunStatus, string> = {
   STOPPED: "bg-muted-foreground",
   TERMINATED: "bg-muted-foreground",
   TIMEOUT: "bg-amber-500",
+  WAITING: "animate-pulse bg-pink-500",
 };
 
 function summaryFor(data: FlowNodeData): string {
@@ -175,6 +181,9 @@ function StepNode({ id, data, selected }: NodeProps<CanvasNode>) {
   const branches = data.nodeType === "condition" ? branchesFor(data.config) : data.nodeType === "conditionAgent" ? [
     ...(Array.isArray(data.config.scenarios) ? data.config.scenarios : []).map((scenario, index) => ({ id: conditionHandle(index), label: String(index + 1), detail: String(scenario), tone: "match" as const })),
     { id: ELSE_HANDLE, label: "else", tone: "else" as const },
+  ] : data.nodeType === "humanInput" ? [
+    { id: PROCEED_HANDLE, label: typeof data.config.proceedLabel === "string" && data.config.proceedLabel.trim() ? data.config.proceedLabel : "Proceed", tone: "match" as const },
+    { id: REJECT_HANDLE, label: typeof data.config.rejectLabel === "string" && data.config.rejectLabel.trim() ? data.config.rejectLabel : "Reject", tone: "else" as const },
   ] : [];
   const branchKey = branches.map((branch) => branch.id).join("|");
 
@@ -202,7 +211,7 @@ function StepNode({ id, data, selected }: NodeProps<CanvasNode>) {
       </div>
       <div className="mt-3 text-sm leading-snug font-semibold text-card-foreground">{data.label}</div>
 
-      {(data.nodeType === "condition" || data.nodeType === "conditionAgent") ? (
+      {(data.nodeType === "condition" || data.nodeType === "conditionAgent" || data.nodeType === "humanInput") ? (
         <div className="mt-2 grid gap-1">
           {branches.map((branch) => (
             <div className="relative flex h-5 items-center justify-end gap-1.5 text-[10px]" key={branch.id}>

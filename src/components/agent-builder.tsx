@@ -17,6 +17,7 @@ import {
 import {
   AlertTriangle,
   ArrowRight,
+  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -24,6 +25,7 @@ import {
   CircleStop,
   Database,
   GitBranch,
+  History,
   KeyRound,
   LayoutGrid,
   LoaderCircle,
@@ -72,7 +74,8 @@ type FlowSummary = { id: string; name: string; updatedAt?: string };
 type CredentialSummary = { id: string; name: string; provider: string };
 type VariableSummary = { id: string; name: string; type: "static" | "runtime" };
 type StoreSummary = { id: string; name: string; chunkCount: number };
-type ToolSummary = { id: string; name: string; kind: "customHttp" | "mcp"; selectedTools?: string[] };
+type ToolSummary = { id: string; name: string; kind: "customHttp" | "mcp" | "javascript"; selectedTools?: string[] };
+type PendingAction = { id: string; type: "humanInput" | "toolApproval"; message: string; feedback: boolean; buttons: { type: "proceed" | "reject"; label: string }[]; toolCalls?: { name: string; args: Record<string, unknown> }[] };
 type RunStep = { nodeId: string; label: string; nodeType: string; status: NodeRunStatus; elapsedMs?: number; output?: string; branch?: string; error?: string; usedTools?: string[]; sources?: { name: string; chunk: number }[] };
 type ChatMessage = {
   id: string;
@@ -83,6 +86,9 @@ type ChatMessage = {
   chatMessageId?: string;
   feedback?: "THUMBS_UP" | "THUMBS_DOWN";
   outcome?: "error" | "stopped";
+  /** Set when the run paused for human input; cleared once answered. */
+  action?: PendingAction;
+  answered?: string;
 };
 type AuthenticatedUser = { email: string };
 
@@ -102,6 +108,7 @@ const paletteBadgeClasses: Record<NodeKind, string> = {
   loop: "bg-indigo-500/10 text-indigo-700 ring-1 ring-indigo-500/20 dark:text-indigo-300",
   executeFlow: "bg-purple-500/10 text-purple-700 ring-1 ring-purple-500/20 dark:text-purple-300",
   iteration: "bg-sky-500/10 text-sky-700 ring-1 ring-sky-500/20 dark:text-sky-300",
+  humanInput: "bg-pink-500/10 text-pink-700 ring-1 ring-pink-500/20 dark:text-pink-300",
   stickyNote: "bg-yellow-500/15 text-yellow-800 ring-1 ring-yellow-500/25 dark:text-yellow-200",
 };
 
@@ -127,6 +134,7 @@ function makeNode(id: string, nodeType: NodeKind, x: number, y: number): CanvasN
     loop: "Loop",
     executeFlow: "Execute Flow",
     iteration: "Iteration",
+    humanInput: "Human Input",
     stickyNote: "Note",
   };
   const config: Record<string, unknown> = {};
@@ -148,6 +156,8 @@ function makeNode(id: string, nodeType: NodeKind, x: number, y: number): CanvasN
   if (nodeType === "agent") { config.knowledgeMode = "context"; config.returnSources = true; config.topK = 5; }
   if (nodeType === "iteration") config.arrayInput = "{{ input }}";
   if (nodeType === "stickyNote") config.text = "";
+  if (nodeType === "humanInput") { config.description = "Please review the draft before it is sent:\n\n{{ input }}"; config.enableFeedback = true; }
+  if (nodeType === "customFunction") { config.inputVariables = []; config.code = "// $input is the previous step's output; $flow.state, $vars and your input variables are also available.\nreturn $input.trim().toUpperCase();"; }
   if (nodeType === "directReply") config.message = "Thanks for reaching out. How can I help?";
   if (nodeType === "retriever") { config.storeIds = []; config.query = "{{ input }}"; config.topK = 5; config.outputFormat = "text"; }
   if (nodeType === "tool") { config.toolId = ""; config.arguments = "{}"; }
@@ -219,6 +229,7 @@ async function readEventStream(
     onNode: (event: RunStep) => void;
     onMetadata: (data: { executionId?: string; chatMessageId?: string }) => void;
     onError: (message: string, stopped: boolean) => void;
+    onAction?: (action: PendingAction) => void;
   },
 ) {
   if (!response.body) throw new Error("The prediction stream is empty.");
@@ -240,6 +251,7 @@ async function readEventStream(
       if (event === "agentFlowEvent" && typeof data.nodeId === "string") callbacks.onNode(data);
       if ((event === "start" || event === "metadata") && typeof data.executionId === "string") callbacks.onMetadata(data);
       if ((event === "error" || event === "abort") && typeof data.message === "string") callbacks.onError(data.message, event === "abort");
+      if (event === "action" && typeof data.id === "string") callbacks.onAction?.(data);
     } catch {
       callbacks.onError("The prediction server returned an unreadable event.", false);
     }
@@ -262,7 +274,7 @@ const paletteItems: { type: NodeKind; label: string; detail: string; badge: stri
   { type: "llm", label: "LLM", detail: "Call a language model", badge: "LM" },
   { type: "condition", label: "Condition", detail: "Choose a branch", badge: "IF" },
   { type: "directReply", label: "Direct Reply", detail: "Send a fixed response", badge: "↗" },
-  { type: "customFunction", label: "Custom Function", detail: "Requires a code sandbox", badge: "ƒ" },
+  { type: "customFunction", label: "Custom Function", detail: "Run JavaScript in a sandbox", badge: "ƒ" },
   { type: "retriever", label: "Retriever", detail: "Search document stores", badge: "KB" },
   { type: "tool", label: "Tool", detail: "Call a custom or MCP action", badge: "TL" },
   { type: "http", label: "HTTP", detail: "Request an allowed HTTPS host", badge: "↔" },
@@ -270,6 +282,7 @@ const paletteItems: { type: NodeKind; label: string; detail: string; badge: stri
   { type: "loop", label: "Loop", detail: "Repeat up to a set count", badge: "↺" },
   { type: "executeFlow", label: "Execute Flow", detail: "Run another workspace flow", badge: "↗" },
   { type: "iteration", label: "Iteration", detail: "Run nodes for each item", badge: "[]" },
+  { type: "humanInput", label: "Human Input", detail: "Pause for a person to approve", badge: "✋" },
   { type: "stickyNote", label: "Sticky Note", detail: "Annotate the canvas", badge: "✎" },
 ];
 
@@ -414,7 +427,10 @@ export function AgentBuilder() {
       setDocumentStores(storesResult.stores as StoreSummary[]);
       setTools(toolsResult.tools as ToolSummary[]);
       setFlows(options);
-      if (options[0]) await loadFlow(options[0].id);
+      // Open a flow from a link such as /?flowId=... (used by the Executions screen).
+      const requested = new URLSearchParams(window.location.search).get("flowId");
+      const initial = options.find((flow) => flow.id === requested) ?? options[0];
+      if (initial) await loadFlow(initial.id);
     } catch (error) {
       setWorkspaceError(error instanceof Error ? error.message : "Could not connect to your workspace.");
     }
@@ -443,7 +459,7 @@ export function AgentBuilder() {
     const handle = connection.sourceHandle ?? "";
     const branchLabel = /^condition-(\d+)$/.test(handle)
       ? `Condition ${Number(handle.split("-")[1]) + 1}`
-      : handle === "else" || handle === "true" || handle === "false" ? handle : undefined;
+      : handle === "else" || handle === "true" || handle === "false" || handle === "proceed" || handle === "reject" ? handle : undefined;
     setEdges((current) =>
       addEdge(
         {
@@ -504,7 +520,7 @@ export function AgentBuilder() {
     const id = `${kind}-${crypto.randomUUID().slice(0, 8)}`;
     // With an Iteration (or one of its children) selected, new steps go inside it.
     const container = activeNode?.data.nodeType === "iteration" ? activeNode : activeNode?.parentId ? nodes.find((node) => node.id === activeNode.parentId) : undefined;
-    const nestable = container && kind !== "start" && kind !== "iteration" && kind !== "stickyNote";
+    const nestable = container && kind !== "start" && kind !== "iteration" && kind !== "stickyNote" && kind !== "humanInput";
     let next: CanvasNode;
     if (nestable) {
       const siblings = nodes.filter((node) => node.parentId === container.id).length;
@@ -575,30 +591,11 @@ export function AgentBuilder() {
     }
   };
 
-  const sendChat = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const question = draft.trim();
-    if (!question || chatBusy) return;
-    if (!user) {
-      setAuthOpen(true);
-      return;
-    }
-    if (blockingIssues.length) {
-      setChecklistOpen(true);
-      return;
-    }
-
-    setChatBusy(true);
-    const savedFlowId = await saveFlow();
-    if (!savedFlowId) {
-      setChatBusy(false);
-      return;
-    }
-
-    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", text: question };
+  /** Streams one prediction into a new assistant message. `body` is the prediction request without streaming. */
+  const streamAnswer = async (savedFlowId: string, body: Record<string, unknown>, userText: string) => {
+    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", text: userText };
     const assistantId = crypto.randomUUID();
     setMessages((current) => [...current, userMessage, { id: assistantId, role: "assistant", text: "", steps: [] }]);
-    setDraft("");
     setWorkspaceError("");
     setNodes((current) => current.map((node) => (node.data.status ? { ...node, data: { ...node.data, status: undefined } } : node)));
 
@@ -613,7 +610,7 @@ export function AgentBuilder() {
       const response = await fetch(`/api/v1/prediction/${encodeURIComponent(savedFlowId)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, streaming: true, chatId }),
+        body: JSON.stringify({ ...body, streaming: true, chatId }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -633,6 +630,7 @@ export function AgentBuilder() {
         },
         onMetadata: ({ executionId, chatMessageId }) => patchAssistant((message) => ({ ...message, executionId: executionId ?? message.executionId, chatMessageId: chatMessageId ?? message.chatMessageId })),
         onError: (text, stopped) => patchAssistant((message) => ({ ...message, text: message.text || text, outcome: stopped ? "stopped" : "error" })),
+        onAction: (action) => patchAssistant((message) => ({ ...message, text: message.text || action.message, action })),
       });
     } catch (error) {
       const stopped = controller.signal.aborted;
@@ -647,7 +645,48 @@ export function AgentBuilder() {
     }
   };
 
-  const stopChat = () => abortRef.current?.abort();
+  const sendChat = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const question = draft.trim();
+    if (!question || chatBusy) return;
+    if (!user) {
+      setAuthOpen(true);
+      return;
+    }
+    if (blockingIssues.length) {
+      setChecklistOpen(true);
+      return;
+    }
+    if (messages.some((message) => message.action && !message.answered)) {
+      setWorkspaceError("The flow is waiting for your answer. Choose an option on the last message first.");
+      return;
+    }
+
+    setChatBusy(true);
+    const savedFlowId = await saveFlow();
+    if (!savedFlowId) {
+      setChatBusy(false);
+      return;
+    }
+    setDraft("");
+    await streamAnswer(savedFlowId, { question }, question);
+  };
+
+  /** Answers a paused run. The run continues from its checkpoint with the flow as it was when it paused. */
+  const answerAction = async (message: ChatMessage, type: "proceed" | "reject", feedback: string) => {
+    if (!flowId || !message.action || chatBusy) return;
+    const label = message.action.buttons.find((button) => button.type === type)?.label ?? type;
+    setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, answered: label } : item)));
+    setChatBusy(true);
+    const text = feedback.trim() ? `${label}: ${feedback.trim()}` : label;
+    await streamAnswer(flowId, { humanInput: { type, feedback: feedback.trim() || undefined, actionId: message.action.id } }, text);
+  };
+
+  const stopChat = () => {
+    abortRef.current?.abort();
+    // Closing the stream stops this server instance; the abort endpoint also stops a run elsewhere.
+    if (flowId) void fetch(`/api/v1/chatmessage/abort/${encodeURIComponent(flowId)}/${encodeURIComponent(chatId)}`, { method: "PUT" }).catch(() => undefined);
+  };
 
   const openConfiguration = async () => {
     if (!user) { setAuthOpen(true); return; }
@@ -783,6 +822,12 @@ export function AgentBuilder() {
           </Button>
           <Button aria-label="Tools" onClick={() => router.push("/workspace/tools")} size="icon" title="Tools" type="button" variant="ghost">
             <Wrench aria-hidden="true" />
+          </Button>
+          <Button aria-label="Assistants" onClick={() => router.push("/workspace/assistants")} size="icon" title="Assistants" type="button" variant="ghost">
+            <Bot aria-hidden="true" />
+          </Button>
+          <Button aria-label="Executions" onClick={() => router.push(flowId ? `/workspace/executions?flowId=${encodeURIComponent(flowId)}` : "/workspace/executions")} size="icon" title="Executions" type="button" variant="ghost">
+            <History aria-hidden="true" />
           </Button>
           <div className="flex-1" />
           <Button aria-label="Settings" size="icon" title="Settings" type="button" variant="ghost">
@@ -949,7 +994,7 @@ export function AgentBuilder() {
               onNodeDragStop={(_event, dragged) => {
                 markEdited();
                 const kind = dragged.data.nodeType;
-                if (dragged.parentId || kind === "start" || kind === "iteration" || kind === "stickyNote") return;
+                if (dragged.parentId || kind === "start" || kind === "iteration" || kind === "stickyNote" || kind === "humanInput") return;
                 const instance = flowInstanceRef.current;
                 const target = instance?.getIntersectingNodes(dragged).find((node) => node.data.nodeType === "iteration");
                 if (!instance || !target) return;
@@ -1069,7 +1114,10 @@ export function AgentBuilder() {
                         )}>
                           {message.text || (chatBusy && message.role === "assistant" ? <LoaderCircle aria-label="Agent is responding" className="size-4 animate-spin text-primary" /> : "")}
                         </div>
-                        {message.role === "assistant" && flowConfig.chatFeedback && message.chatMessageId && !message.outcome && (
+                        {message.role === "assistant" && message.action && (
+                          <ActionPrompt action={message.action} answered={message.answered} disabled={chatBusy} onAnswer={(type, feedback) => void answerAction(message, type, feedback)} />
+                        )}
+                        {message.role === "assistant" && flowConfig.chatFeedback && message.chatMessageId && !message.outcome && !message.action && (
                           <div className="flex gap-1">
                             <Button aria-label="Helpful" aria-pressed={message.feedback === "THUMBS_UP"} className={cn(message.feedback === "THUMBS_UP" && "text-emerald-600")} onClick={() => void sendFeedback(message, "THUMBS_UP")} size="icon-xs" type="button" variant="ghost"><ThumbsUp aria-hidden="true" /></Button>
                             <Button aria-label="Not helpful" aria-pressed={message.feedback === "THUMBS_DOWN"} className={cn(message.feedback === "THUMBS_DOWN" && "text-destructive")} onClick={() => void sendFeedback(message, "THUMBS_DOWN")} size="icon-xs" type="button" variant="ghost"><ThumbsDown aria-hidden="true" /></Button>
@@ -1284,11 +1332,37 @@ function RunSteps({ steps, executionId }: { steps: RunStep[]; executionId?: stri
             </li>
           ))}
           <li className="mt-1 flex justify-between border-t pt-1.5 font-mono text-[10px] text-muted-foreground">
-            <span title={executionId}>{executionId ? `execution ${executionId.slice(0, 8)}` : "execution pending"}</span>
+            {executionId
+              ? <a className="text-primary hover:underline" href={`/workspace/executions?id=${encodeURIComponent(executionId)}`} rel="noopener" target="_blank" title="Open this run in Executions">execution {executionId.slice(0, 8)} ↗</a>
+              : <span>execution pending</span>}
             <span>{totalMs} ms</span>
           </li>
         </ol>
       )}
+    </div>
+  );
+}
+
+function ActionPrompt({ action, answered, disabled, onAnswer }: { action: PendingAction; answered?: string; disabled: boolean; onAnswer: (type: "proceed" | "reject", feedback: string) => void }) {
+  const [feedback, setFeedback] = useState("");
+  if (answered) return <p className="text-[10px] text-muted-foreground">You chose {answered}.</p>;
+  return (
+    <div className="grid gap-2 rounded-lg border border-pink-500/25 bg-pink-500/[0.04] p-2.5 text-xs">
+      {!!action.toolCalls?.length && (
+        <ul className="grid gap-1 font-mono text-[10px] text-muted-foreground">
+          {action.toolCalls.map((call, index) => <li className="truncate" key={`${call.name}-${index}`} title={JSON.stringify(call.args)}>{call.name}({JSON.stringify(call.args)})</li>)}
+        </ul>
+      )}
+      {action.feedback && (
+        <Textarea aria-label="Feedback for the flow" className="min-h-12 resize-none bg-card text-xs" maxLength={4000} onChange={(event) => setFeedback(event.target.value)} placeholder="Optional feedback" rows={2} value={feedback} />
+      )}
+      <div className="flex gap-2">
+        {action.buttons.map((button) => (
+          <Button disabled={disabled} key={button.type} onClick={() => onAnswer(button.type, feedback)} size="sm" type="button" variant={button.type === "proceed" ? "default" : "outline"}>
+            {button.label}
+          </Button>
+        ))}
+      </div>
     </div>
   );
 }

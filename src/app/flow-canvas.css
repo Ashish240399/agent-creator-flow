@@ -121,6 +121,10 @@
   border-top: 2px solid #0d9488;
 }
 
+.flow-node--humanInput {
+  border-top: 2px solid #db2777;
+}
+
 .flow-node--loop {
   border-top: 2px solid #6366f1;
 }

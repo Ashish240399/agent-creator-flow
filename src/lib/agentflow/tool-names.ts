@@ -18,3 +18,9 @@ export const BUILT_IN_TOOLS: { id: string; action: string; label: string; detail
 ];
 
 export const BUILT_IN_TOOL_IDS = new Set(BUILT_IN_TOOLS.map((tool) => tool.id));
+
+/** The tool name a flow gets when served as an MCP server, for example "ask_order_support". */
+export function flowToolName(flowName: string): string {
+  const slug = flowName.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 56);
+  return `ask_${slug || "agent"}`;
+}

@@ -21,7 +21,7 @@ Phase 2 coverage against the PRD, item by item, is in [docs/phase-two-checklist.
 
 **Document stores.** Add loaders from a file (PDF, DOCX, TXT, MD, CSV, JSON, JSONL, HTML up to 5 MB), a web page, or pasted text. Choose a splitter (recursive, character, token, Markdown, code, HTML to Markdown), add metadata, preview chunks, then process. A record manager stores a hash per chunk, so re-processing skips unchanged chunks and reports added, skipped and deleted counts. Chunks can be edited, added or deleted by hand. Source files are kept in GridFS so **Refresh all** can re-run every loader. Semantic stores use OpenAI `text-embedding-3-small` and create an Atlas Vector Search index named `document_chunks_vector` on `document_chunks`. Atlas builds that index asynchronously, so text ranking is used until it is ready. With a local MongoDB server, turn semantic search off. Attach stores to Agent nodes (as context, or as a `search_knowledge` tool) or to Retriever nodes. Programmatic upserts use `POST /api/v1/document-store/upsert/{storeId}` and `POST /api/v1/document-store/refresh/{storeId}`; each loader's **View API** button shows the request.
 
-**Tools.** Create a custom HTTP tool (input table or pasted JSON schema, icon and colour, import and export as JSON) or a remote MCP server over streamable HTTP or SSE. Headers use `{{ $vars.NAME }}` references so secrets stay in encrypted workspace variables. Discover MCP actions, select the ones to expose, and save. Built-in tools are Calculator, current date and time, Brave web search, and Request GET, POST, PUT and DELETE. Remote requests require `OUTBOUND_ALLOWED_HOSTS` and reject local or private addresses and redirects. JavaScript custom tools and local-command MCP servers are not enabled. For web search, create a workspace variable named `BRAVE_API_KEY` and add `api.search.brave.com` to `OUTBOUND_ALLOWED_HOSTS`.
+**Tools.** Create a custom HTTP tool (input table or pasted JSON schema, icon and colour, import and export as JSON) or a remote MCP server over streamable HTTP or SSE. Headers use `{{ $vars.NAME }}` references so secrets stay in encrypted workspace variables. Discover MCP actions, select the ones to expose, and save. Built-in tools are Calculator, current date and time, Brave web search, and Request GET, POST, PUT and DELETE. Remote requests require `OUTBOUND_ALLOWED_HOSTS` and reject local or private addresses and redirects. JavaScript tools run in the QuickJS sandbox. Local-command MCP servers are not enabled. For web search, create a workspace variable named `BRAVE_API_KEY` and add `api.search.brave.com` to `OUTBOUND_ALLOWED_HOSTS`.
 
 **Nodes.** Iteration is a container: select it and add nodes from the palette, or drag a node onto it. Children read `{{ $iteration }}`, `{{ $iteration.field }}` and `{{ $iteration.index }}`. LLM nodes can return structured JSON that later nodes read as `{{ nodeId.output.field }}`. Sticky Notes annotate the canvas and never run.
 
@@ -39,7 +39,28 @@ Every saved flow is callable at `POST /api/v1/prediction/{flowId}`. Open a flow'
 - **Rate limit:** messages per window per caller IP. Set `TRUSTED_PROXY_COUNT` (1 on Vercel) so the real caller IP is used.
 - **Overrides:** off by default; allow start state, specific variables, or node parameters that callers may change through `overrideConfig`.
 
-The **Use in your app** tab gives cURL, JavaScript and Python snippets for the flow.
+The **Use in your app** tab gives cURL, JavaScript, Python, TypeScript SDK, widget embed and MCP client snippets for the flow.
+
+**Embed the widget.** Add the site to Allowed domains, then:
+
+```html
+<script src="https://YOUR-APP/agentstudio.js" defer></script>
+<agentstudio-chatbot flow-id="FLOW_ID"></agentstudio-chatbot>
+```
+
+Use `AgentStudio.init({ flowId, mode: "full", target: "#chat", theme: { primaryColor: "#4f46e5" } })` for a full-page chat. Titles, colours, welcome text and starter prompts come from Configuration → Chat. A public flow without a key also gets a page at `/chatbot/{flowId}`.
+
+**Human in the loop.** A Human Input node, or an Agent tool marked **Ask first**, pauses the run. The response has `action`; send `{ "chatId": "<same chatId>", "humanInput": { "type": "proceed" } }` (or `"reject"`, with optional `"feedback"`) to continue it, even after a restart. `PUT /api/v1/chatmessage/abort/{flowId}/{chatId}` stops a run.
+
+**TypeScript SDK.** `packages/sdk` has `AgentCreatorClient` with `createPrediction()` (a promise, or an async iterator with `streaming: true`). See [packages/sdk/README.md](packages/sdk/README.md).
+
+**MCP server.** A flow with an API key is also an MCP server at `/api/v1/mcp/{flowId}` (streamable HTTP, `Authorization: Bearer <key>`).
+
+**Custom code.** Custom Function nodes and JavaScript tools run in a QuickJS WebAssembly sandbox with no network, file or Node access, a 2 second limit and 32 MB of memory.
+
+**Executions and assistants.** Workspace → Executions lists every run with filters, bulk delete and a step-by-step detail view. Workspace → Assistants builds a single-agent flow from a form.
+
+Run `npm run gate` against a test deployment (`GATE_APP_URL=…`) to check the Phase 3 gate. It creates a throwaway account.
 
 
 

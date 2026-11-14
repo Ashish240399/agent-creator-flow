@@ -5,3 +5,6 @@ out/
 .env*
 !.env.example
 *.tsbuildinfo
+
+# Built SDK output
+packages/*/dist

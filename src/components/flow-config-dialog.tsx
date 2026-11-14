@@ -13,6 +13,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { DEFAULT_FLOW_CONFIG, normalizeOrigin, OVERRIDABLE_PARAMS, type FlowConfig } from "@/lib/agentflow/flow-config";
 
 type ApiKey = { id: string; name: string; prefix: string };
+type CodeTab = "curl" | "javascript" | "python" | "sdk" | "embed" | "mcp";
+const CODE_TABS: { id: CodeTab; label: string }[] = [
+  { id: "curl", label: "cURL" },
+  { id: "javascript", label: "JavaScript" },
+  { id: "python", label: "Python" },
+  { id: "sdk", label: "TypeScript SDK" },
+  { id: "embed", label: "Embed widget" },
+  { id: "mcp", label: "MCP server" },
+];
 type NodeSummary = { id: string; label: string; nodeType: string };
 
 type Props = {
@@ -56,7 +65,7 @@ export function FlowConfigDialog({ open, onOpenChange, flowId, flowName, nodes, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
-  const [codeTab, setCodeTab] = useState<"curl" | "javascript" | "python">("curl");
+  const [codeTab, setCodeTab] = useState<CodeTab>("curl");
   const [showOverrides, setShowOverrides] = useState(false);
 
   useEffect(() => {
@@ -108,6 +117,18 @@ export function FlowConfigDialog({ open, onOpenChange, flowId, flowName, nodes, 
     javascript: `const response = await fetch("${endpoint}", {\n  method: "POST",\n  headers: {\n    "Content-Type": "application/json",${auth ? `\n    Authorization: "${auth}",` : ""}\n  },\n  body: JSON.stringify(${JSON.stringify(body, null, 2).replace(/\n/g, "\n  ")}),\n});\nconst result = await response.json();\nconsole.log(result.text);`,
     python: `import requests\n\nresponse = requests.post(\n    "${endpoint}",\n    headers={${auth ? `"Authorization": "${auth}"` : ""}},\n    json=${JSON.stringify(body, null, 4).replace(/\n/g, "\n    ").replace(/true/g, "True").replace(/false/g, "False")},\n)\nprint(response.json()["text"])`,
   };
+  const keyOption = config.apiKeyId ? `\n  apiKey: "<your ${keyName ?? "API"} key>", // a page cannot hide this; prefer Allowed domains` : "";
+  const sdkKey = config.apiKeyId ? `\n  apiKey: process.env.AGENT_CREATOR_API_KEY,` : "";
+  const mcpName = flowName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "agent-creator-flow";
+  const extraSnippets: Record<"sdk" | "embed" | "mcp", string> = {
+    sdk: `// npm install agent-creator-sdk   (source: packages/sdk in this repository)\nimport { AgentCreatorClient } from "agent-creator-sdk";\n\nconst client = new AgentCreatorClient({\n  baseUrl: "${origin}",${sdkKey}\n});\n\n// One answer\nconst result = await client.createPrediction({ flowId: "${flowId}", question: "Hello" });\nconsole.log(result.text);\n\n// Streamed tokens\nconst stream = await client.createPrediction({ flowId: "${flowId}", question: "Hello", streaming: true });\nfor await (const event of stream) {\n  if (event.event === "token") process.stdout.write(event.data.token);\n}\n\n// Answer a run that paused for human input\nif (result.action) {\n  await client.createPrediction({ flowId: "${flowId}", chatId: result.chatId, humanInput: { type: "proceed" } });\n}`,
+    embed: `<!-- Popup chat bubble -->\n<script src="${origin}/agentstudio.js" defer></script>\n<agentstudio-chatbot flow-id="${flowId}"${config.apiKeyId ? ' api-key="<your key>"' : ""}></agentstudio-chatbot>\n\n<!-- Or full page, with theme options -->\n<div id="chat" style="height: 600px"></div>\n<script src="${origin}/agentstudio.js"></script>\n<script>\n  AgentStudio.init({\n    flowId: "${flowId}",${keyOption}\n    mode: "full",\n    target: "#chat",\n    theme: { primaryColor: "${config.chatbot.primaryColor || "#4f46e5"}", colorScheme: "auto" },\n  });\n</script>`,
+    mcp: `{\n  "mcpServers": {\n    "${mcpName}": {\n      "url": "${origin}/api/v1/mcp/${flowId}",\n      "headers": { "Authorization": "Bearer <your ${keyName ?? "API"} key>" }\n    }\n  }\n}`,
+  };
+  const shownCode = codeTab === "curl" || codeTab === "javascript" || codeTab === "python" ? snippets[codeTab] : extraSnippets[codeTab];
+  const publicPage = config.isPublic && !config.apiKeyId ? `${origin}/chatbot/${flowId}` : "";
+  const chatbot = config.chatbot;
+  const setChatbot = (change: Partial<FlowConfig["chatbot"]>) => patch({ chatbot: { ...chatbot, ...change } });
   const overridableNodes = nodes.filter((node) => OVERRIDABLE_PARAMS[node.nodeType]?.length);
 
   return (
@@ -183,18 +204,31 @@ export function FlowConfigDialog({ open, onOpenChange, flowId, flowName, nodes, 
                 <p className="text-xs text-muted-foreground">Suggestions shown before the first message, in the test chat and the agentstudio widget.</p>
               </div>
               <Row detail="Thumbs up or down on each answer, saved with the message." title="Chat feedback"><Switch checked={config.chatFeedback} onCheckedChange={(checked) => patch({ chatFeedback: checked })} /></Row>
+              <div className="grid gap-2 rounded-lg border p-3">
+                <span className="text-sm font-medium">Widget and chatbot page</span>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid gap-1"><Label htmlFor="chatbot-title">Title</Label><Input id="chatbot-title" maxLength={80} onChange={(event) => setChatbot({ title: event.target.value })} placeholder={flowName} value={chatbot.title} /></div>
+                  <div className="grid gap-1"><Label htmlFor="chatbot-color">Colour</Label><div className="flex gap-2"><input aria-label="Pick widget colour" className="h-9 w-10 cursor-pointer rounded border" onChange={(event) => setChatbot({ primaryColor: event.target.value })} type="color" value={chatbot.primaryColor || "#4f46e5"} /><Input id="chatbot-color" maxLength={7} onChange={(event) => setChatbot({ primaryColor: event.target.value })} placeholder="#4f46e5" value={chatbot.primaryColor} /></div></div>
+                </div>
+                <div className="grid gap-1"><Label htmlFor="chatbot-welcome">Welcome message</Label><Textarea className="min-h-16" id="chatbot-welcome" maxLength={1000} onChange={(event) => setChatbot({ welcomeMessage: event.target.value })} placeholder="Hi! Ask me anything about your order." value={chatbot.welcomeMessage} /></div>
+                <div className="grid gap-1"><Label htmlFor="chatbot-placeholder">Input placeholder</Label><Input id="chatbot-placeholder" maxLength={120} onChange={(event) => setChatbot({ placeholder: event.target.value })} placeholder="Type a message" value={chatbot.placeholder} /></div>
+                <p className="text-xs text-muted-foreground">Defaults for the agentstudio widget; the embed code can override them. {publicPage ? <>Public page: <a className="text-primary underline" href={publicPage} rel="noopener" target="_blank">{publicPage}</a></> : "Make the flow public without a key to get a shareable chatbot page."}</p>
+              </div>
             </TabsContent>
 
             <TabsContent className="mt-4 grid gap-3" value="api">
               <p className="text-xs text-muted-foreground">
                 {config.apiKeyId ? `Requires the ${keyName ?? "assigned"} key.` : config.isPublic ? "Public: no key needed." : "Private: assign an API key or make the flow public in Security before outside apps can call it."} Add <code className="font-mono">&quot;streaming&quot;: true</code> for server-sent events.
               </p>
-              <div className="flex items-center gap-2">
-                {(["curl", "javascript", "python"] as const).map((tab) => <Button key={tab} onClick={() => setCodeTab(tab)} size="sm" type="button" variant={codeTab === tab ? "secondary" : "ghost"}>{tab === "curl" ? "cURL" : tab === "javascript" ? "JavaScript" : "Python"}</Button>)}
-                <label className="ml-auto flex items-center gap-1.5 text-xs"><input checked={showOverrides} onChange={(event) => setShowOverrides(event.target.checked)} type="checkbox" />Show override config</label>
+              <div className="flex flex-wrap items-center gap-1">
+                {CODE_TABS.map((tab) => <Button key={tab.id} onClick={() => setCodeTab(tab.id)} size="sm" type="button" variant={codeTab === tab.id ? "secondary" : "ghost"}>{tab.label}</Button>)}
               </div>
-              <CodeBlock code={snippets[codeTab]} />
-              {showOverrides && !overrides.enabled && <p className="text-xs text-muted-foreground">Overrides are off, so only <code className="font-mono">sessionId</code> takes effect. Allow more in the Overrides tab.</p>}
+              {(codeTab === "curl" || codeTab === "javascript" || codeTab === "python") && <label className="flex items-center gap-1.5 text-xs"><input checked={showOverrides} onChange={(event) => setShowOverrides(event.target.checked)} type="checkbox" />Show override config</label>}
+              <CodeBlock code={shownCode} />
+              {codeTab === "embed" && <p className="text-xs text-muted-foreground">Add the site to Allowed domains in Security. Popup mode shows a bubble in the corner; full mode fills the target element. Answers stream, show sources, feedback and approval buttons, and the conversation survives a page reload.</p>}
+              {codeTab === "mcp" && <p className="text-xs text-muted-foreground">{config.apiKeyId ? "MCP clients call this flow as a tool over streamable HTTP, authenticated with the flow's API key." : "Assign an API key in Security first: the MCP endpoint only accepts the flow's key."}</p>}
+              {(codeTab === "curl" || codeTab === "javascript" || codeTab === "python") && <p className="text-xs text-muted-foreground">If the response has <code className="font-mono">action</code>, the run paused for human input. Send <code className="font-mono">{"{ \"chatId\": \"<same chatId>\", \"humanInput\": { \"type\": \"proceed\" } }"}</code> (or <code className="font-mono">reject</code>, with optional <code className="font-mono">feedback</code>) to continue it. Stop a run with <code className="font-mono">PUT /api/v1/chatmessage/abort/{flowId}/&lt;chatId&gt;</code>.</p>}
+              {showOverrides && codeTab !== "sdk" && codeTab !== "embed" && codeTab !== "mcp" && !overrides.enabled && <p className="text-xs text-muted-foreground">Overrides are off, so only <code className="font-mono">sessionId</code> takes effect. Allow more in the Overrides tab.</p>}
             </TabsContent>
           </Tabs>
         )}

@@ -38,6 +38,13 @@ export const flowConfigSchema = z.object({
   }).default({}),
   starterPrompts: z.array(z.string().trim().min(1).max(200)).max(10).default([]),
   chatFeedback: z.boolean().default(false),
+  /** Defaults for the agentstudio widget and the public chatbot page. The embed code can override them. */
+  chatbot: z.object({
+    title: z.string().trim().max(80).default(""),
+    welcomeMessage: z.string().trim().max(1000).default(""),
+    placeholder: z.string().trim().max(120).default(""),
+    primaryColor: z.union([z.string().regex(/^#[0-9a-fA-F]{6}$/), z.literal("")]).default(""),
+  }).default({}),
 });
 
 export type FlowConfig = z.infer<typeof flowConfigSchema>;
