@@ -12,7 +12,7 @@ The Replica gap work against Flowise (`replica/`) is done for all the screens it
 
 - **Vercel project:** `agent-creator-flow` in your team, linked to this GitHub repository.
 - **Production branch: `main`.** Every push to `main` deploys to production; pushes to other branches (such as `dev`) get preview deployments.
-- **Production address:** https://agent-creator-flow-ashishkumarmohanty7797gmailcoms-projects.vercel.app
+- **Production address:** https://agent-creator-flow.vercel.app (first deployed 2026-11-14 from `main`, build ready in about 1.5 minutes)
 - **Environment variables already set** (production and preview): `MONGODB_DB`, `TRUSTED_PROXY_COUNT=1`, `ALLOW_SERVER_MODEL_KEYS=false`.
 - **Still to add yourself** in Vercel, Project Settings, Environment Variables, as Sensitive, for production and preview:
   - `MONGODB_URI`: your Atlas connection string. In Atlas, Network Access must allow Vercel (0.0.0.0/0, or Vercel's static IPs on a paid plan).
