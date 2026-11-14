@@ -2,6 +2,8 @@
 
 A clean-room visual agent builder based on the attached Flowise-equivalent PRD. The workspace includes an Agentflow canvas, streamed test chat, prediction API, credentials, variables, document stores, and remote tools.
 
+**Start here:** [docs/status-and-next-steps.md](docs/status-and-next-steps.md) says what is built, how to check it and what to do next.
+
 ## Local setup
 
 1. Use Node.js 20 or newer.
@@ -29,7 +31,7 @@ Run `npm test`, `npm run typecheck`, and `npm run build` before reviewing a bran
 
 ## Using a flow from your app
 
-Phase 3 progress is tracked in [docs/phase-three-checklist.md](docs/phase-three-checklist.md).
+Phase 3 progress is tracked in [docs/phase-three-checklist.md](docs/phase-three-checklist.md). Templates, Conversations and the Flows list are described in [replica/build-log.md](replica/build-log.md).
 
 Every saved flow is callable at `POST /api/v1/prediction/{flowId}`. Open a flow's **Configuration** (sliders icon in the top bar) to choose who can call it:
 
