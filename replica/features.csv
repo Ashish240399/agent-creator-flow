@@ -7,12 +7,12 @@ Canvas: copy and paste nodes,canvas,should,yes,no,
 Canvas: minimap zoom and fit view,canvas,should,yes,yes,
 Validation checklist that focuses the node,canvas,must,yes,yes,
 Generate an Agentflow from a text prompt,canvas,could,yes,no,
-Flows list screen with search and card or table view,flows,must,yes,no,today a dropdown in the builder sidebar
+Flows list screen with search and card or table view,flows,must,yes,yes,S01 /workspace/flows; view choice remembered
 Rename a flow,flows,must,yes,yes,inline name in the top bar
-Delete a flow with confirmation,flows,must,yes,no,API exists; no UI
-Duplicate a flow,flows,must,yes,no,
-Export a flow as JSON without credential IDs,flows,must,yes,no,
-Import a flow from a JSON file,flows,must,yes,no,
+Delete a flow with confirmation,flows,must,yes,yes,S01 confirm dialog says what stops working
+Duplicate a flow,flows,must,yes,yes,copy starts private with no API key
+Export a flow as JSON without credential IDs,flows,must,yes,yes,credentialId stripped at any depth; deployment settings left out
+Import a flow from a JSON file,flows,must,yes,partial,our export format or a bare graph; Flowise's own JSON needs a node-type mapping (phase 5)
 Flow categories or tags,flows,could,yes,no,
 Start node with chat input,agentflow nodes,must,yes,yes,
 Start node with form input,agentflow nodes,should,yes,no,

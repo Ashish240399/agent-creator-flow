@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { flowConfigSchema, readFlowConfig, type FlowConfig } from "@/lib/agentflow/flow-config";
+import { clampFlowName, copyName, MAX_FLOW_NAME_LENGTH } from "@/lib/agentflow/flow-transfer";
 import { FlowDefinitionSchema, type FlowRecord } from "@/lib/agentflow/types";
 import { apiKeyExists } from "@/lib/server/api-keys";
 import { AppError } from "@/lib/server/errors";
@@ -72,6 +73,37 @@ export async function updateFlow(
   );
   if (!result) throw new AppError("Flow not found", 404);
   return result;
+}
+
+export const flowRenameSchema = z.object({ name: z.string().trim().min(1).max(MAX_FLOW_NAME_LENGTH) });
+
+/** Changes only the name, so a rename from the Flows list cannot overwrite canvas edits. */
+export async function renameFlow(workspaceId: string, flowId: string, input: unknown): Promise<FlowRecord> {
+  const { name } = flowRenameSchema.parse(input);
+  const result = await (await flowCollection()).findOneAndUpdate(
+    { workspaceId, id: flowId },
+    { $set: { name: clampFlowName(name), updatedAt: new Date() } },
+    { returnDocument: "after" },
+  );
+  if (!result) throw new AppError("Flow not found", 404);
+  return result;
+}
+
+/**
+ * Copies a flow's graph, kind and description into a new flow named "<name> (copy)".
+ * Deployment settings (API key, domains, rate limit, public) are not copied:
+ * the copy starts private, as every new flow does.
+ */
+export async function duplicateFlow(workspaceId: string, flowId: string): Promise<FlowRecord> {
+  const source = await getFlow(workspaceId, flowId);
+  if (!source) throw new AppError("Flow not found", 404);
+  const names = (await listFlows(workspaceId)).map((flow) => flow.name);
+  return createFlow(workspaceId, {
+    name: copyName(source.name, names),
+    flowData: structuredClone(source.flowData),
+    ...(source.kind ? { kind: source.kind } : {}),
+    ...(source.description !== undefined ? { description: source.description } : {}),
+  });
 }
 
 export async function deleteFlow(workspaceId: string, flowId: string): Promise<void> {

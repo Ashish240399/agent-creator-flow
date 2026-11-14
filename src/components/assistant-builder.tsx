@@ -3,7 +3,7 @@
 import { ArrowLeft, Bot, ExternalLink, LoaderCircle, Plus, Save, Trash2 } from "lucide-react";
 import Link from "next/link";
 import Script from "next/script";
-import { createElement, useCallback, useEffect, useMemo, useState } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasNode } from "@/components/flow-nodes";
 import { NodeSettings } from "@/components/node-settings";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -98,6 +98,18 @@ export function AssistantBuilder() {
       setError(cause instanceof Error ? cause.message : "Could not open the assistant.");
     }
   };
+
+  // Open an assistant from a link such as /workspace/assistants?id=... (used by the Flows screen), once.
+  const openedFromLink = useRef(false);
+  useEffect(() => {
+    if (openedFromLink.current || !assistants.length) return;
+    openedFromLink.current = true;
+    const requested = new URLSearchParams(window.location.search).get("id");
+    const summary = assistants.find((item) => item.id === requested);
+    if (summary) void open(summary);
+    // open is recreated every render; this runs once, when the list first arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assistants]);
 
   const startNew = () => {
     if (!workspace) return;

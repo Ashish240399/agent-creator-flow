@@ -427,9 +427,11 @@ export function AgentBuilder() {
       setDocumentStores(storesResult.stores as StoreSummary[]);
       setTools(toolsResult.tools as ToolSummary[]);
       setFlows(options);
-      // Open a flow from a link such as /?flowId=... (used by the Executions screen).
-      const requested = new URLSearchParams(window.location.search).get("flowId");
-      const initial = options.find((flow) => flow.id === requested) ?? options[0];
+      // Open a flow from a link such as /?flowId=... (used by the Executions and Flows screens).
+      // /?new=1 starts a blank flow instead of reopening the most recent one.
+      const params = new URLSearchParams(window.location.search);
+      const requested = params.get("flowId");
+      const initial = options.find((flow) => flow.id === requested) ?? (params.has("new") ? undefined : options[0]);
       if (initial) await loadFlow(initial.id);
     } catch (error) {
       setWorkspaceError(error instanceof Error ? error.message : "Could not connect to your workspace.");
@@ -811,7 +813,7 @@ export function AgentBuilder() {
 
       <div className="grid min-h-0 flex-1 grid-cols-[64px_248px_minmax(340px,1fr)_354px] max-[1260px]:grid-cols-[56px_220px_minmax(300px,1fr)_320px] max-[1000px]:grid-cols-[52px_205px_minmax(260px,1fr)] max-[720px]:grid-cols-[45px_minmax(0,1fr)]">
         <nav aria-label="Main navigation" className="flex min-h-0 flex-col items-center gap-2 border-r bg-card py-4 max-[720px]:gap-1.5 max-[720px]:py-2.5">
-          <Button aria-label="Flows" className="bg-primary/10 text-primary" size="icon" title="Flows" type="button" variant="ghost">
+          <Button aria-label="Flows" className="bg-primary/10 text-primary" onClick={() => router.push("/workspace/flows")} size="icon" title="All flows" type="button" variant="ghost">
             <LayoutGrid aria-hidden="true" />
           </Button>
           <Button aria-label="Credentials and variables" onClick={() => router.push("/workspace/resources")} size="icon" title="Credentials and variables" type="button" variant="ghost">
