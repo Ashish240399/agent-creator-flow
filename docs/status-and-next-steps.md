@@ -8,6 +8,19 @@ Phases 1, 2 and 3 of the PRD are built and on `dev`. The Phase 3 gate (an extern
 
 The Replica gap work against Flowise (`replica/`) is done for all the screens it planned: S01 Flows list, M2 Markdown, S06 Conversations and S09 Templates. The feature matrix is `replica/features.csv` and the build log is `replica/build-log.md`.
 
+## Deployment
+
+- **Vercel project:** `agent-creator-flow` in your team, linked to this GitHub repository.
+- **Production branch: `main`.** Every push to `main` deploys to production; pushes to other branches (such as `dev`) get preview deployments.
+- **Production address:** https://agent-creator-flow-ashishkumarmohanty7797gmailcoms-projects.vercel.app
+- **Environment variables already set** (production and preview): `MONGODB_DB`, `TRUSTED_PROXY_COUNT=1`, `ALLOW_SERVER_MODEL_KEYS=false`.
+- **Still to add yourself** in Vercel, Project Settings, Environment Variables, as Sensitive, for production and preview:
+  - `MONGODB_URI`: your Atlas connection string. In Atlas, Network Access must allow Vercel (0.0.0.0/0, or Vercel's static IPs on a paid plan).
+  - `APP_SESSION_SECRET` and `CREDENTIALS_ENCRYPTION_KEY`: two different random strings of at least 32 characters, for example from `openssl rand -base64 48`. Never change `CREDENTIALS_ENCRYPTION_KEY` once users have saved credentials: they could no longer be decrypted.
+  - Optional: `OUTBOUND_ALLOWED_HOSTS` (hosts HTTP nodes and custom tools may call) and `RUNTIME_VARIABLES_ALLOWED`.
+  - Then redeploy (Deployments, the latest one, Redeploy) so the new values are used.
+- **Branch flow:** work on feature branches, merge into `dev` (preview), then merge `dev` into `main` to release.
+
 ## What is built
 
 | Area | What you get | Where |
@@ -44,7 +57,7 @@ In this order.
    - Try the new pieces once: save a flow as a template and use it; open each built-in template; run the SQL template against a read-only test endpoint; answer a waiting run from Executions; turn on "Run items at the same time" on an Iteration.
    - Look at the widget in Safari and Firefox (the automated test covers Chromium only).
 2. **Publish the SDKs** (yours: needs your npm and PyPI accounts). Choose the package names and licence, add a CI build, publish `packages/sdk` and `packages/sdk-python`.
-3. **Merge `dev` into `main`** once the checks in step 1 pass.
+3. **Keep `main` as the release branch.** `main` now exists and deploys to production; merge `dev` into it whenever a set of changes has passed the checks in step 1.
 4. **Remaining should-haves** from `replica/features.csv`, in this order:
    - Chat uploads: image upload to vision models, file upload into the prompt, uploads in the prediction API (one piece of work).
    - Follow-up prompts after each answer.

@@ -81,4 +81,4 @@ Run `npm run e2e:browser` to watch the same journey in a real browser window: it
 
 ## Branch flow
 
-Feature branches are developed in separate worktrees and merged into `dev`. `main` is reserved for a later promotion from `dev`.
+Feature branches are merged into `dev`, which gets Vercel preview deployments. `main` is the production branch: merging `dev` into `main` deploys to production on Vercel. Deployment details and the environment variables to set are in [docs/status-and-next-steps.md](docs/status-and-next-steps.md#deployment).
