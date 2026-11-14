@@ -1,0 +1,66 @@
+/**
+ * An in-memory stand-in for the MongoDB calls the data layer makes, injected through the
+ * client cache in src/lib/server/mongo.ts so the real data-layer functions run unchanged.
+ * Install it before importing any module under src/lib/server.
+ */
+function matches(doc, filter) {
+  return Object.entries(filter).every(([key, value]) => doc[key] === value);
+}
+
+function project(doc, projection) {
+  if (!projection) return structuredClone(doc);
+  const keep = Object.entries(projection).filter(([, on]) => on).map(([key]) => key);
+  const drop = Object.entries(projection).filter(([, on]) => !on).map(([key]) => key);
+  const copy = structuredClone(doc);
+  if (keep.length) return Object.fromEntries(Object.entries(copy).filter(([key]) => keep.includes(key)));
+  for (const key of drop) delete copy[key];
+  return copy;
+}
+
+function fakeCollection() {
+  const docs = [];
+  return {
+    docs,
+    async createIndex() { return "ok"; },
+    find(filter, options = {}) {
+      let result = docs.filter((doc) => matches(doc, filter));
+      return {
+        sort(spec) {
+          const [[key, direction]] = Object.entries(spec);
+          result = [...result].sort((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * direction);
+          return this;
+        },
+        limit(count) { result = result.slice(0, count); return this; },
+        async toArray() { return result.map((doc) => project(doc, options.projection)); },
+      };
+    },
+    async findOne(filter, options = {}) { const doc = docs.find((item) => matches(item, filter)); return doc ? project(doc, options.projection) : null; },
+    async insertOne(doc) { docs.push(structuredClone(doc)); return { acknowledged: true }; },
+    async findOneAndUpdate(filter, update) {
+      const doc = docs.find((item) => matches(item, filter));
+      if (!doc) return null;
+      Object.assign(doc, update.$set);
+      return structuredClone(doc);
+    },
+    async deleteMany(filter) {
+      const before = docs.length;
+      for (let index = docs.length - 1; index >= 0; index -= 1) if (matches(docs[index], filter)) docs.splice(index, 1);
+      return { deletedCount: before - docs.length };
+    },
+    async deleteOne(filter) {
+      const index = docs.findIndex((item) => matches(item, filter));
+      if (index < 0) return { deletedCount: 0 };
+      docs.splice(index, 1);
+      return { deletedCount: 1 };
+    },
+  };
+}
+
+export function installFakeMongo() {
+  const collections = new Map();
+  globalThis.__agentCreatorMongoClient = Promise.resolve({
+    db: () => ({ collection: (name) => { if (!collections.has(name)) collections.set(name, fakeCollection()); return collections.get(name); } }),
+  });
+  process.env.MONGODB_URI ??= "mongodb://fake";
+  return collections;
+}
