@@ -22,6 +22,8 @@ export function errorJson(status: number, message: string, extra: Record<string,
 export function errorResponse(error: unknown): Response {
   if (error instanceof AppError) return errorJson(error.status, error.message);
   if (error instanceof ZodError) return errorJson(400, "Invalid request", { details: error.issues });
+  // request.json() on a malformed body.
+  if (error instanceof SyntaxError) return errorJson(400, "The request body is not valid JSON");
   return errorJson(500, "Unexpected server error");
 }
 

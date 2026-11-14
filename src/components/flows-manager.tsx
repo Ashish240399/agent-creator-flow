@@ -303,7 +303,7 @@ export function FlowsManager() {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Delete &ldquo;{deleting?.name}&rdquo;?</DialogTitle>
-          <DialogDescription>This can&apos;t be undone. Its API endpoint, widget and MCP server stop working at once, and flows that call it with Execute Flow will fail. Export it first if you may want it back.</DialogDescription>
+          <DialogDescription>This can&apos;t be undone. Its conversations and ratings are deleted with it, its API endpoint, widget and MCP server stop working at once, and flows that call it with Execute Flow will fail. Export it first if you may want it back.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button onClick={() => setDeleting(null)} type="button" variant="outline">Keep it</Button>

@@ -70,6 +70,7 @@ export function MessagesViewer({ flowId }: { flowId: string }) {
   const [confirm, setConfirm] = useState<null | "one" | "all">(null);
   const requestId = useRef(0);
   const transcriptRef = useRef<HTMLElement>(null);
+  const transcriptRequest = useRef(0);
 
   const load = useCallback(async (nextFilters: Filters, nextPage: number) => {
     const id = ++requestId.current;
@@ -91,12 +92,13 @@ export function MessagesViewer({ flowId }: { flowId: string }) {
   useEffect(() => { void load(filters, page); }, [load, filters, page]);
 
   const openConversation = useCallback(async (chatId: string) => {
+    const id = ++transcriptRequest.current;
     setSelected(chatId); setMessages(null); setTranscriptError("");
     try {
       const result = await requestJson(`${base}/${encodeURIComponent(chatId)}`, { cache: "no-store" });
-      setMessages(result.messages);
+      if (id === transcriptRequest.current) setMessages(result.messages); // ignore a slower earlier pick
     } catch (cause) {
-      setTranscriptError(cause instanceof Error ? cause.message : "Could not load this conversation");
+      if (id === transcriptRequest.current) setTranscriptError(cause instanceof Error ? cause.message : "Could not load this conversation");
     }
   }, [base]);
 
@@ -268,7 +270,7 @@ export function MessagesViewer({ flowId }: { flowId: string }) {
     <Dialog onOpenChange={(open) => { if (!open) setConfirm(null); }} open={confirm !== null}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{confirm === "all" ? `Delete all ${stats?.conversations ?? ""} conversations?` : "Delete this conversation?"}</DialogTitle>
+          <DialogTitle>{confirm === "all" ? (listing?.truncated ? "Delete every conversation of this flow?" : `Delete all ${stats?.conversations ?? ""} conversations?`) : "Delete this conversation?"}</DialogTitle>
           <DialogDescription>
             {confirm === "all"
               ? "Every message and rating for this flow is removed, and the flow forgets earlier turns: people who come back start a fresh conversation. Executions are kept. Export first if you need a copy."

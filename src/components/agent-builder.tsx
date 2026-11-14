@@ -586,6 +586,8 @@ export function AgentBuilder() {
       if (!response.ok) throw new Error(result.error || "Could not save this flow.");
       const saved = result.flow as FlowSummary;
       setFlowId(saved.id);
+      // A reload should reopen this flow, not start another blank one from /?new=1.
+      window.history.replaceState(null, "", `/?flowId=${encodeURIComponent(saved.id)}`);
       setFlowName(saved.name);
       setFlows((current) => [saved, ...current.filter((flow) => flow.id !== saved.id)]);
       setSaveState("saved");

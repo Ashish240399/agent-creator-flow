@@ -34,6 +34,11 @@ function fakeCollection() {
       Object.assign(doc, update.$set);
       return structuredClone(doc);
     },
+    async deleteMany(filter) {
+      const before = docs.length;
+      for (let index = docs.length - 1; index >= 0; index -= 1) if (matches(docs[index], filter)) docs.splice(index, 1);
+      return { deletedCount: before - docs.length };
+    },
     async deleteOne(filter) {
       const index = docs.findIndex((item) => matches(item, filter));
       if (index < 0) return { deletedCount: 0 };
@@ -49,7 +54,7 @@ globalThis.__agentCreatorMongoClient = Promise.resolve({
 });
 process.env.MONGODB_URI ??= "mongodb://fake";
 
-const { createFlow, duplicateFlow, getFlow, listFlows, renameFlow } = await import("../src/lib/server/flows.ts");
+const { createFlow, deleteFlow, duplicateFlow, getFlow, listFlows, renameFlow } = await import("../src/lib/server/flows.ts");
 
 const flowData = () => ({
   nodes: [
@@ -111,4 +116,17 @@ test("another workspace cannot rename, duplicate or read a flow", async () => {
 test("unknown flows give 404", async () => {
   await assert.rejects(renameFlow("ws-a", "missing", { name: "x" }), { status: 404 });
   await assert.rejects(duplicateFlow("ws-a", "missing"), { status: 404 });
+});
+
+test("deleting a flow also deletes its conversations and ratings, and nothing else", async () => {
+  const flow = await createFlow("ws-a", { name: "Goes away", flowData: flowData() });
+  const keep = await createFlow("ws-a", { name: "Stays", flowData: flowData() });
+  const messages = collections.get("chat_messages") ?? (collections.set("chat_messages", fakeCollection()), collections.get("chat_messages"));
+  const feedback = collections.get("chat_feedback") ?? (collections.set("chat_feedback", fakeCollection()), collections.get("chat_feedback"));
+  messages.docs.push({ workspaceId: "ws-a", chatflowid: flow.id, chatId: "c1" }, { workspaceId: "ws-a", chatflowid: keep.id, chatId: "c2" }, { workspaceId: "ws-b", chatflowid: flow.id, chatId: "c3" });
+  feedback.docs.push({ workspaceId: "ws-a", chatflowid: flow.id, chatId: "c1" }, { workspaceId: "ws-a", chatflowid: keep.id, chatId: "c2" });
+  await deleteFlow("ws-a", flow.id);
+  assert.equal(await getFlow("ws-a", flow.id), null);
+  assert.deepEqual(messages.docs.map((doc) => doc.chatId).sort(), ["c2", "c3"]);
+  assert.deepEqual(feedback.docs.map((doc) => doc.chatId), ["c2"]);
 });

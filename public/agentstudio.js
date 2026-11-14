@@ -1066,10 +1066,17 @@
     this.render();
     var controller = new AbortController();
     this.controller = controller;
+    // Tokens arrive faster than frames: re-render (and re-parse the Markdown) at most once per frame.
+    var scheduled = false;
     var update = function () {
-      var last = self.log.lastElementChild;
-      if (last) self.log.replaceChild(self.renderMessage(reply), last);
-      self.scrollDown();
+      if (scheduled) return;
+      scheduled = true;
+      (window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); })(function () {
+        scheduled = false;
+        var last = self.log.lastElementChild;
+        if (last) self.log.replaceChild(self.renderMessage(reply), last);
+        self.scrollDown();
+      });
     };
 
     fetch(this.url("/api/v1/prediction/" + encodeURIComponent(this.opts.flowId)), {

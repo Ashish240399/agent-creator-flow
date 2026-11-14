@@ -113,3 +113,13 @@ test("allowed domains guard browsers; a server with the valid key and no Origin 
   assert.equal(domainCheckPasses(open, null, browser), true);
   assert.equal(domainCheckPasses(open, "https://anywhere.example", browser), true);
 });
+
+test("a malformed JSON body is the caller's error (400), not a server error", async () => {
+  const { errorResponse } = await import("../src/lib/server/errors.ts");
+  let parseError;
+  try { JSON.parse("{ truncated"); } catch (error) { parseError = error; }
+  const response = errorResponse(parseError);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).message, "The request body is not valid JSON");
+  assert.equal(errorResponse(new Error("boom")).status, 500);
+});

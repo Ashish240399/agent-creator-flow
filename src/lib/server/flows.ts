@@ -6,6 +6,7 @@ import { flowConfigSchema, readFlowConfig, type FlowConfig } from "@/lib/agentfl
 import { clampFlowName, copyName, MAX_FLOW_NAME_LENGTH } from "@/lib/agentflow/flow-transfer";
 import { FlowDefinitionSchema, type FlowRecord } from "@/lib/agentflow/types";
 import { apiKeyExists } from "@/lib/server/api-keys";
+import { deleteConversations } from "@/lib/server/chat-messages";
 import { AppError } from "@/lib/server/errors";
 import { getDatabase } from "@/lib/server/mongo";
 
@@ -97,7 +98,7 @@ export async function renameFlow(workspaceId: string, flowId: string, input: unk
 export async function duplicateFlow(workspaceId: string, flowId: string): Promise<FlowRecord> {
   const source = await getFlow(workspaceId, flowId);
   if (!source) throw new AppError("Flow not found", 404);
-  const names = (await listFlows(workspaceId)).map((flow) => flow.name);
+  const names = (await (await flowCollection()).find({ workspaceId }, { projection: { _id: 0, name: 1 } }).toArray()).map((flow) => flow.name);
   return createFlow(workspaceId, {
     name: copyName(source.name, names),
     flowData: structuredClone(source.flowData),
@@ -109,6 +110,8 @@ export async function duplicateFlow(workspaceId: string, flowId: string): Promis
 export async function deleteFlow(workspaceId: string, flowId: string): Promise<void> {
   const result = await (await flowCollection()).deleteOne({ workspaceId, id: flowId });
   if (result.deletedCount === 0) throw new AppError("Flow not found", 404);
+  // Its conversations and ratings go too: without the flow, no screen can reach them.
+  await deleteConversations(workspaceId, flowId);
 }
 
 /** Looks a flow up by ID alone, for callers authenticated by API key or calling a public flow. */
