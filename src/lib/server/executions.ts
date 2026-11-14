@@ -162,6 +162,24 @@ export async function requestAbort(workspaceId: string, agentflowId: string, cha
   return { running: running.map((item) => item.id), waiting: waiting.modifiedCount };
 }
 
+/**
+ * Stops one run from the Executions screen. A run waiting for approval ends at once; a running one is
+ * flagged, and the instance running it stops within seconds. Returns which of the two happened.
+ */
+export async function stopExecution(workspaceId: string, executionId: string): Promise<{ state: "TERMINATED" | "STOPPING" }> {
+  const collection = await executionCollection();
+  const now = new Date();
+  const waiting = await collection.updateOne(
+    { workspaceId, id: executionId, state: "WAITING" },
+    { $set: { state: "TERMINATED", updatedDate: now, stoppedDate: now }, $unset: { resume: "", action: "" } },
+  );
+  if (waiting.modifiedCount) return { state: "TERMINATED" };
+  const running = await collection.updateOne({ workspaceId, id: executionId, state: "INPROGRESS" }, { $set: { abortRequested: true } });
+  if (running.modifiedCount) return { state: "STOPPING" };
+  const exists = await collection.findOne({ workspaceId, id: executionId }, { projection: { _id: 0, id: 1 } });
+  throw exists ? new AppError("This run has already ended", 409) : new AppError("Execution not found", 404);
+}
+
 export async function isAbortRequested(workspaceId: string, executionId: string): Promise<boolean> {
   const record = await (await executionCollection()).findOne({ workspaceId, id: executionId }, { projection: { _id: 0, abortRequested: 1 } });
   return record?.abortRequested === true;

@@ -1,14 +1,15 @@
 "use client";
 
-import { ArrowLeft, ChevronLeft, ChevronRight, LoaderCircle, RefreshCw, Trash2, X } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Download, LoaderCircle, RefreshCw, Square, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { statusDotClasses, type NodeRunStatus } from "@/components/flow-nodes";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
@@ -43,7 +44,7 @@ type Summary = {
   stepCount: number;
   createdDate: string;
   updatedDate: string;
-  action?: { message: string };
+  action?: { id?: string; message: string; feedback?: boolean; buttons?: { type: "proceed" | "reject"; label: string }[] };
 };
 type Detail = Omit<Summary, "stepCount"> & { executionData: Step[]; flowState: Record<string, string> };
 type Filters = { flowId: string; state: string; sessionId: string; from: string; to: string };
@@ -190,19 +191,75 @@ function StepCard({ step, nested }: { step: Step; nested?: Map<number, Step[]> }
   );
 }
 
-function ExecutionDetail({ id, flowName, onClose, onDeleted }: { id: string; flowName: (flowId: string) => string; onClose: () => void; onDeleted: () => void }) {
+/** How often an open run that is still going is reloaded. */
+const LIVE_REFRESH_MS = 2000;
+
+function ExecutionDetail({ id, flowName, onClose, onDeleted, onChanged }: { id: string; flowName: (flowId: string) => string; onClose: () => void; onDeleted: () => void; onChanged: () => void }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState<"" | "stop" | "proceed" | "reject">("");
+  const [note, setNote] = useState("");
+
+  const fetchDetail = useCallback(() => requestJson(`/api/executions/${encodeURIComponent(id)}`).then((result) => result.execution as Detail), [id]);
 
   useEffect(() => {
     let cancelled = false;
     setDetail(null);
     setError("");
-    requestJson(`/api/executions/${encodeURIComponent(id)}`)
-      .then((result) => { if (!cancelled) setDetail(result.execution); })
+    setNote("");
+    fetchDetail()
+      .then((execution) => { if (!cancelled) setDetail(execution); })
       .catch((cause) => { if (!cancelled) setError(cause.message); });
     return () => { cancelled = true; };
-  }, [id]);
+  }, [fetchDetail]);
+
+  // A run that is still going reloads by itself until it ends.
+  const live = detail?.state === "INPROGRESS";
+  useEffect(() => {
+    if (!live) return;
+    const timer = window.setInterval(() => {
+      void fetchDetail().then((execution) => {
+        setDetail(execution);
+        if (execution.state !== "INPROGRESS") onChanged();
+      }).catch(() => undefined);
+    }, LIVE_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [live, fetchDetail, onChanged]);
+
+  const stop = async () => {
+    if (!detail || !window.confirm(detail.state === "WAITING" ? "End this run? It will not be resumed." : "Stop this run?")) return;
+    setBusy("stop"); setError("");
+    try {
+      await requestJson(`/api/executions/${encodeURIComponent(id)}/stop`, { method: "POST" });
+      setDetail(await fetchDetail());
+      onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not stop the run.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  /** Answers the paused step here, as the chat would; the run continues in the same execution. */
+  const answer = async (type: "proceed" | "reject") => {
+    if (!detail?.action?.id) return;
+    setBusy(type); setError("");
+    try {
+      await requestJson(`/api/v1/prediction/${encodeURIComponent(detail.agentflowId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatId: detail.chatId, streaming: false, humanInput: { type, actionId: detail.action.id, ...(note.trim() ? { feedback: note.trim() } : {}) } }),
+      });
+      setNote("");
+      setDetail(await fetchDetail());
+      onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not continue the run.");
+      void fetchDetail().then(setDetail).catch(() => undefined);
+    } finally {
+      setBusy("");
+    }
+  };
 
   const tree = useMemo(() => buildTree(detail?.executionData ?? []), [detail]);
 
@@ -224,6 +281,8 @@ function ExecutionDetail({ id, flowName, onClose, onDeleted }: { id: string; flo
           <h2 className="mt-1 truncate font-mono text-sm font-semibold" title={id}>{id}</h2>
         </div>
         <div className="flex shrink-0 gap-1">
+          {(detail?.state === "INPROGRESS" || detail?.state === "WAITING") && <Button aria-label={detail.state === "WAITING" ? "End this run" : "Stop this run"} disabled={busy !== ""} onClick={() => void stop()} size="icon-sm" title={detail.state === "WAITING" ? "End this run" : "Stop this run"} type="button" variant="ghost">{busy === "stop" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Square aria-hidden="true" />}</Button>}
+          <a aria-label="Export as JSON" className={buttonVariants({ size: "icon-sm", variant: "ghost" })} download href={`/api/executions/${encodeURIComponent(id)}/export`} title="Export as JSON"><Download aria-hidden="true" /></a>
           <Button aria-label="Delete execution" onClick={() => void remove()} size="icon-sm" title="Delete execution" type="button" variant="ghost"><Trash2 aria-hidden="true" /></Button>
           <Button aria-label="Close detail" onClick={onClose} size="icon-sm" type="button" variant="ghost"><X aria-hidden="true" /></Button>
         </div>
@@ -246,7 +305,16 @@ function ExecutionDetail({ id, flowName, onClose, onDeleted }: { id: string; flo
             <div className="rounded-md border border-pink-500/25 bg-pink-500/5 p-3 text-xs">
               <strong className="font-semibold">Paused for human input</strong>
               <p className="mt-1 whitespace-pre-wrap">{detail.action.message}</p>
-              <p className="mt-2 text-muted-foreground">Resume it from the chat, or send <code className="font-mono">humanInput</code> with chatId <code className="font-mono">{detail.chatId}</code> to the prediction API.</p>
+              {detail.action.id ? <div className="mt-3 grid gap-2">
+                {detail.action.feedback !== false && <Textarea aria-label="Optional feedback" className="min-h-14 bg-background text-xs" maxLength={4000} onChange={(event) => setNote(event.target.value)} placeholder="Optional feedback for the next step" value={note} />}
+                <div className="flex flex-wrap gap-2">
+                  {(detail.action.buttons?.length ? detail.action.buttons : [{ type: "proceed" as const, label: "Proceed" }, { type: "reject" as const, label: "Reject" }]).map((button) => (
+                    <Button disabled={busy !== ""} key={button.type} onClick={() => void answer(button.type)} size="sm" type="button" variant={button.type === "proceed" ? "default" : "outline"}>
+                      {busy === button.type && <LoaderCircle aria-hidden="true" className="animate-spin" />} {button.label}
+                    </Button>
+                  ))}
+                </div>
+              </div> : <p className="mt-2 text-muted-foreground">Resume it from the chat, or send <code className="font-mono">humanInput</code> with chatId <code className="font-mono">{detail.chatId}</code> to the prediction API.</p>}
             </div>
           )}
           <Block title={`STEPS (${detail.executionData.length})`}>
@@ -285,8 +353,8 @@ export function ExecutionsManager() {
     void requestJson("/api/flows").then((result) => setFlows(result.flows ?? [])).catch(() => undefined);
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     setError("");
     try {
       const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
@@ -307,6 +375,15 @@ export function ExecutionsManager() {
   }, [applied, page]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // While a listed run is still going, the list reloads quietly so its state and step count stay current.
+  const anyLive = executions.some((item) => item.state === "INPROGRESS");
+  useEffect(() => {
+    if (!anyLive) return;
+    const timer = window.setInterval(() => void load(true), LIVE_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [anyLive, load]);
+  const reloadQuietly = useCallback(() => void load(true), [load]);
 
   const flowName = useCallback((flowId: string) => flows.find((flow) => flow.id === flowId)?.name ?? "Deleted flow", [flows]);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -420,7 +497,7 @@ export function ExecutionsManager() {
             <Button aria-label="Next page" disabled={page >= pages} onClick={() => setPage((value) => value + 1)} size="icon-sm" type="button" variant="ghost"><ChevronRight aria-hidden="true" /></Button>
           </div>
         </section>
-        {openId && <ExecutionDetail flowName={flowName} id={openId} onClose={() => setOpenId(null)} onDeleted={() => { setOpenId(null); setNotice("Execution deleted."); void load(); }} />}
+        {openId && <ExecutionDetail flowName={flowName} id={openId} onClose={() => setOpenId(null)} onChanged={reloadQuietly} onDeleted={() => { setOpenId(null); setNotice("Execution deleted."); void load(); }} />}
       </div>
     </main>
   );

@@ -4,7 +4,7 @@
  * Install it before importing any module under src/lib/server.
  */
 function matches(doc, filter) {
-  return Object.entries(filter).every(([key, value]) => doc[key] === value);
+  return Object.entries(filter).every(([key, value]) => (value && typeof value === "object" && Array.isArray(value.$in) ? value.$in.includes(doc[key]) : doc[key] === value));
 }
 
 function project(doc, projection) {
@@ -41,6 +41,13 @@ function fakeCollection() {
       if (!doc) return null;
       Object.assign(doc, update.$set);
       return structuredClone(doc);
+    },
+    async updateOne(filter, update) {
+      const doc = docs.find((item) => matches(item, filter));
+      if (!doc) return { matchedCount: 0, modifiedCount: 0 };
+      Object.assign(doc, update.$set ?? {});
+      for (const key of Object.keys(update.$unset ?? {})) delete doc[key];
+      return { matchedCount: 1, modifiedCount: 1 };
     },
     async deleteMany(filter) {
       const before = docs.length;
