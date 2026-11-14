@@ -14,16 +14,22 @@ test("every built-in is a valid flow with one Start and unique IDs", () => {
     assert.match(template.id, /^builtin-/);
     assert.ok(template.usecases.length >= 1 && template.builtIn, template.id);
   }
-  assert.equal(BUILT_IN_TEMPLATES.length, 6);
-  assert.equal(new Set(BUILT_IN_TEMPLATES.map((t) => t.id)).size, 6);
+  assert.equal(BUILT_IN_TEMPLATES.length, 9);
+  assert.equal(new Set(BUILT_IN_TEMPLATES.map((t) => t.id)).size, 9);
 });
 
-test("built-ins pass the validator; the RAG one only asks for a store", () => {
+// Templates that need something only your workspace has ask for exactly that, and nothing else.
+const NEEDS_YOUR_PART = {
+  "builtin-rag-rewrite-loop": ["Retriever: select a document store."],
+  "builtin-sql-agent": ["Run the query: enter an HTTPS URL."],
+  "builtin-agent-as-tool": ["Ask the specialist: select a flow to execute."],
+};
+
+test("built-ins pass the validator; some only ask for your own store, endpoint or flow", () => {
   for (const template of BUILT_IN_TEMPLATES) {
     const issues = collectFlowIssues(template.flowData);
     const errors = issues.filter((i) => i.severity === "error").map((i) => i.message);
-    if (template.id === "builtin-rag-rewrite-loop") assert.deepEqual(errors, ["Retriever: select a document store."]);
-    else assert.deepEqual(errors, [], template.id);
+    assert.deepEqual(errors, NEEDS_YOUR_PART[template.id] ?? [], template.id);
     assert.deepEqual(issues.filter((i) => i.severity === "warning"), [], template.id);
   }
 });

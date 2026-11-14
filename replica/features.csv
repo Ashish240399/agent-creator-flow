@@ -69,7 +69,7 @@ View Messages per flow with stats and export,observability,should,yes,yes,"S06 /
 Upsert history per store,observability,should,yes,yes,
 Analytics providers (Langfuse LangSmith and others),observability,could,yes,no,
 Evaluations datasets evaluators runs,observability,could,yes,no,paid plan in the original
-Marketplace of templates,templates,should,yes,yes,"S09 /workspace/templates: 6 built-in patterns (intent routing, human approval, structured extraction, RAG with relevance check and rewrite loop, research in parts, supervisor with two workers), a Yours tab, search, use-case filters, read-only preview; no sharing across workspaces"
+Marketplace of templates,templates,should,yes,yes,"S09 /workspace/templates: all 9 PRD section 6 patterns as built-ins (intent routing, human approval, structured extraction, RAG with relevance check and rewrite loop, research in parts, supervisor with workers, SQL agent with retry, agent as tool, agent handoff); a Yours tab, search, use-case filters, read-only preview; no sharing across workspaces"
 Save a flow as a template,templates,could,yes,yes,from the Flows list and the canvas header; credentials and deployment settings left out; Agentflows only
 Workspace export and import,flows,could,yes,no,
 Light and dark theme,shell,must,yes,yes,

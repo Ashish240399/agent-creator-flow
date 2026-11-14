@@ -22,7 +22,7 @@ test("save a flow as a template, then list it", async () => {
   assert.equal(template.builtIn, false);
   assert.doesNotMatch(JSON.stringify(template), /credentialId|FINISHED/);
   const listed = await listTemplates("ws-a");
-  assert.equal(listed.builtIn.length, 6);
+  assert.equal(listed.builtIn.length, 9);
   assert.equal(listed.custom[0].id, template.id);
   assert.doesNotMatch(JSON.stringify(await getTemplate("ws-a", template.id)), /credentialId/);
   assert.equal(typeof listed.custom[0].createdAt, "string");

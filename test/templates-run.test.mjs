@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { ChatOpenAI } from "@langchain/openai";
 import { runAgentflow } from "../src/lib/agentflow/engine.ts";
 import { BUILT_IN_TEMPLATES } from "../src/lib/agentflow/templates/index.ts";
+import { runSandboxedCode } from "../src/lib/server/sandbox.ts";
 
 const template = (id) => BUILT_IN_TEMPLATES.find((item) => item.id === id);
 const base = { flowId: "flow-t", chatId: "chat-t", sessionId: "session-t", history: [], credentials: { key: { provider: "openai", apiKey: "sk-test" } } };
@@ -127,4 +128,90 @@ test("supervisor stops handing out work after the round limit", async (t) => {
   const result = await runAgentflow({ ...base, flowData: withKey(template("builtin-supervisor-workers").flowData), question: "Q" });
   assert.equal(research, 3, "the first round plus two repeats");
   assert.equal(result.text, "DELIVERED");
+});
+
+/** The SQL template with an endpoint filled in, as a person would after opening it. */
+const sqlFlow = () => withKey(template("builtin-sql-agent").flowData, { "http-1": { url: "https://db.example.com/query" } });
+const runCode = async (code, globals) => (await runSandboxedCode(code, globals)).output;
+
+test("SQL agent: writes a query, runs it, and explains the rows", async (t) => {
+  t.mock.method(ChatOpenAI.prototype, "withStructuredOutput", () => ({ invoke: async () => ({ sql: "SELECT count(*) AS n FROM orders" }) }));
+  const calls = fakeModel(t, () => "There are 42 orders.");
+  const requests = [];
+  const result = await runAgentflow({ ...base, flowData: sqlFlow(), question: "How many orders?", runCode, httpRequest: async (request) => { requests.push(request); return JSON.stringify({ rows: [{ n: 42 }] }); } });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, "POST");
+  assert.deepEqual(JSON.parse(requests[0].body), { query: "SELECT count(*) AS n FROM orders" });
+  assert.match(calls.at(-1).input, /"n":42/);
+  assert.match(calls.at(-1).input, /How many orders\?/);
+  assert.equal(result.text, "There are 42 orders.");
+});
+
+test("SQL agent: a database error sends the query back to be fixed, with the error", async (t) => {
+  const writerInputs = [];
+  const queries = ["SELECT nme FROM users", "SELECT name FROM users"];
+  t.mock.method(ChatOpenAI.prototype, "withStructuredOutput", () => ({ invoke: async (messages) => { writerInputs.push(String(messages.at(-1).content)); return { sql: queries.shift() }; } }));
+  fakeModel(t, () => "Ana and Bo.");
+  const result = await runAgentflow({ ...base, flowData: sqlFlow(), question: "Who are our users?", runCode, httpRequest: async (request) => (JSON.parse(request.body).query.includes("nme") ? JSON.stringify({ error: "column nme does not exist" }) : JSON.stringify({ rows: [{ name: "Ana" }, { name: "Bo" }] })) });
+  assert.equal(writerInputs.length, 2);
+  assert.match(writerInputs[1], /column nme does not exist/);
+  assert.match(writerInputs[1], /SELECT nme FROM users/);
+  assert.equal(result.text, "Ana and Bo.");
+});
+
+test("SQL agent: anything but one read-only query is never sent, and it gives up after the retries", async (t) => {
+  t.mock.method(ChatOpenAI.prototype, "withStructuredOutput", () => ({ invoke: async () => ({ sql: "DELETE FROM users; SELECT 1" }) }));
+  fakeModel(t, () => "unused");
+  const requests = [];
+  const result = await runAgentflow({ ...base, flowData: sqlFlow(), question: "Clean up", runCode, httpRequest: async (request) => { requests.push(request); return "{}"; } });
+  assert.equal(requests.length, 0, "no write query reaches the database");
+  assert.match(result.text, /could not get a working query/i);
+});
+
+test("agent as tool: hands the question to another flow and builds the answer on its reply", async (t) => {
+  const calls = fakeModel(t, (system) => (isChooser(system) ? "1" : "FINAL"));
+  const delegated = [];
+  const flowData = withKey(template("builtin-agent-as-tool").flowData, { "executeFlow-1": { flowId: "specialist-flow" } });
+  const result = await runAgentflow({ ...base, flowData, question: "What does clause 7 mean?", executeFlow: async (flowId, input) => { delegated.push([flowId, input]); return "SPECIALIST SAYS"; } });
+  assert.deepEqual(delegated, [["specialist-flow", "What does clause 7 mean?"]]);
+  assert.match(calls.at(-1).input, /SPECIALIST SAYS/);
+  assert.match(calls.at(-1).input, /clause 7/);
+  assert.equal(result.text, "FINAL");
+});
+
+test("agent as tool: answers directly when the specialist is not needed", async (t) => {
+  fakeModel(t, (system) => (isChooser(system) ? "0" : "DIRECT"));
+  let delegated = 0;
+  const flowData = withKey(template("builtin-agent-as-tool").flowData, { "executeFlow-1": { flowId: "specialist-flow" } });
+  const result = await runAgentflow({ ...base, flowData, question: "Hi", executeFlow: async () => { delegated += 1; return ""; } });
+  assert.equal(delegated, 0);
+  assert.equal(result.text, "DIRECT");
+});
+
+test("handoff: the front desk answers what it can, and hands the rest over with its note", async (t) => {
+  const calls = fakeModel(t, (system, input) => (system.startsWith("You are the front desk") ? (input.includes("refund") ? "HANDOFF: refund above the front desk limit" : "Our hours are 9 to 5.") : "SPECIALIST ANSWER"));
+  const simple = await runAgentflow({ ...base, flowData: withKey(template("builtin-agent-handoff").flowData), question: "When are you open?" });
+  assert.equal(simple.text, "Our hours are 9 to 5.");
+  assert.ok(!ran(simple).includes("agent-2"));
+  const handed = await runAgentflow({ ...base, flowData: withKey(template("builtin-agent-handoff").flowData), question: "I want a refund of 900 euros" });
+  assert.equal(handed.text, "SPECIALIST ANSWER");
+  assert.match(calls.at(-1).input, /I want a refund of 900 euros/);
+  assert.match(calls.at(-1).input, /refund above the front desk limit/);
+});
+
+test("SQL agent: a WITH query that changes data is refused too", async (t) => {
+  t.mock.method(ChatOpenAI.prototype, "withStructuredOutput", () => ({ invoke: async () => ({ sql: "WITH gone AS (DELETE FROM users RETURNING *) SELECT * FROM gone" }) }));
+  fakeModel(t, () => "unused");
+  const requests = [];
+  await runAgentflow({ ...base, flowData: sqlFlow(), question: "Clean up", runCode, httpRequest: async (request) => { requests.push(request); return "{}"; } });
+  assert.equal(requests.length, 0);
+});
+
+test("SQL agent: ordinary reads that use words like replace or offset still run", async (t) => {
+  t.mock.method(ChatOpenAI.prototype, "withStructuredOutput", () => ({ invoke: async () => ({ sql: "SELECT replace(name, 'a', 'b') AS settled_name FROM users ORDER BY created_at LIMIT 5 OFFSET 5;" }) }));
+  fakeModel(t, () => "done");
+  const requests = [];
+  await runAgentflow({ ...base, flowData: sqlFlow(), question: "Names", runCode, httpRequest: async (request) => { requests.push(request); return JSON.stringify({ rows: [] }); } });
+  assert.equal(requests.length, 1);
+  assert.equal(JSON.parse(requests[0].body).query, "SELECT replace(name, 'a', 'b') AS settled_name FROM users ORDER BY created_at LIMIT 5 OFFSET 5");
 });
