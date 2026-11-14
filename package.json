@@ -13,6 +13,7 @@
     "gate": "node scripts/gate-test.mjs",
     "e2e": "node scripts/e2e-flows.mjs",
     "e2e:browser": "node scripts/e2e-browser.mjs",
+    "test:widget": "node scripts/widget-browser.mjs",
     "build:widget": "node scripts/build-widget-markdown.mjs"
   },
   "engines": {
