@@ -58,6 +58,10 @@ Use `AgentStudio.init({ flowId, mode: "full", target: "#chat", theme: { primaryC
 
 **Custom code.** Custom Function nodes and JavaScript tools run in a QuickJS WebAssembly sandbox with no network, file or Node access, a 2 second limit and 32 MB of memory.
 
+**Flows and conversations.** Workspace → Flows lists every flow and assistant: search, rename, duplicate, export as JSON (credentials and deployment settings are left out) and import, or delete. Each flow's **Conversations** page shows every chat from the test chat, the API and the widget, with ratings and comments, filters by source, feedback and date, and export or delete.
+
+**Markdown answers.** The test chat and the widget render answers as Markdown. Both use `src/lib/markdown.ts`; after changing it, run `npm run build:widget` to copy it into `public/agentstudio.js` (a test fails until you do).
+
 **Executions and assistants.** Workspace → Executions lists every run with filters, bulk delete and a step-by-step detail view. Workspace → Assistants builds a single-agent flow from a form.
 
 Run `npm run gate` against a test deployment (`GATE_APP_URL=…`) to check the Phase 3 gate. It creates a throwaway account.

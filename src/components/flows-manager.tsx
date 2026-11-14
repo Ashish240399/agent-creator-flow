@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Bot, Copy, Download, LayoutGrid, List, LoaderCircle, Pencil, Plus, Search, Trash2, Upload, Workflow, X } from "lucide-react";
+import { ArrowLeft, Bot, Copy, Download, LayoutGrid, List, LoaderCircle, MessagesSquare, Pencil, Plus, Search, Trash2, Upload, Workflow, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -336,6 +336,7 @@ type RowActionsProps = {
 function RowActions({ flow, busy, onRename, onDuplicate, onExport, onDelete }: RowActionsProps) {
   if (busy) return <LoaderCircle aria-label={`Working on ${flow.name}`} className="size-4 animate-spin text-muted-foreground" />;
   return <div className="flex shrink-0 gap-0.5">
+    <Link aria-label={`Conversations with ${flow.name}`} className={buttonVariants({ size: "icon-sm", variant: "ghost" })} href={`/workspace/flows/${encodeURIComponent(flow.id)}/messages`} title="Conversations"><MessagesSquare aria-hidden="true" /></Link>
     <Button aria-label={`Rename ${flow.name}`} onClick={() => onRename(flow)} size="icon-sm" title="Rename" type="button" variant="ghost"><Pencil aria-hidden="true" /></Button>
     <Button aria-label={`Duplicate ${flow.name}`} onClick={() => onDuplicate(flow)} size="icon-sm" title="Duplicate" type="button" variant="ghost"><Copy aria-hidden="true" /></Button>
     <Button aria-label={`Export ${flow.name} as JSON`} onClick={() => onExport(flow)} size="icon-sm" title="Export JSON" type="button" variant="ghost"><Download aria-hidden="true" /></Button>

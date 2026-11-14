@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import type { AgentflowEvent, ChatHistoryItem, PendingAction } from "@/lib/agentflow/engine";
+import { MESSAGE_SCAN_LIMIT, paginate, summarizeConversations, type ConversationFeedback, type ConversationFilters } from "@/lib/agentflow/conversations";
 import { getDatabase } from "@/lib/server/mongo";
 
 export type ChatMessageRecord = {
@@ -52,3 +53,93 @@ export async function loadSessionHistory(workspaceId: string, chatflowid: string
     content: message.content,
   }));
 }
+
+// ---- View Messages (S06) ----
+
+/** Most messages one export file holds; the file says when it was cut. */
+const MESSAGE_EXPORT_LIMIT = 50_000;
+
+type FeedbackRow = ConversationFeedback & { workspaceId: string; chatflowid: string };
+
+async function feedbackCollection() {
+  return (await getDatabase()).collection<FeedbackRow>("chat_feedback");
+}
+
+function messageQuery(workspaceId: string, chatflowid: string, filters: ConversationFilters) {
+  const query: Record<string, unknown> = { workspaceId, chatflowid };
+  if (filters.chatType) query.chatType = filters.chatType;
+  if (filters.from || filters.to) query.createdDate = { ...(filters.from ? { $gte: filters.from } : {}), ...(filters.to ? { $lte: filters.to } : {}) };
+  return query;
+}
+
+/**
+ * Conversations for one flow, newest first, with header stats. Reads at most the newest
+ * MESSAGE_SCAN_LIMIT messages that match the filters; `truncated` says when more exist.
+ */
+export async function listConversations(workspaceId: string, chatflowid: string, filters: ConversationFilters, page: number) {
+  const messages = await (await messageCollection())
+    .find(messageQuery(workspaceId, chatflowid, filters), { projection: { _id: 0, id: 1, role: 1, content: 1, chatId: 1, sessionId: 1, chatType: 1, createdDate: 1 } })
+    .sort({ createdDate: -1 })
+    .limit(MESSAGE_SCAN_LIMIT + 1)
+    .toArray();
+  const truncated = messages.length > MESSAGE_SCAN_LIMIT;
+  const scanned = truncated ? messages.slice(0, MESSAGE_SCAN_LIMIT) : messages;
+  const answerIds = scanned.filter((message) => message.role === "apiMessage").map((message) => message.id);
+  const feedback = answerIds.length
+    ? await (await feedbackCollection()).find({ workspaceId, chatflowid, messageId: { $in: answerIds } }, { projection: { _id: 0, messageId: 1, chatId: 1, rating: 1 } }).toArray()
+    : [];
+  const { conversations, stats } = summarizeConversations(scanned, feedback, filters);
+  const paged = paginate(conversations, page);
+  return { conversations: paged.items, page: paged.page, pages: paged.pages, stats, truncated };
+}
+
+/** One conversation, oldest first, with each answer's rating and comment. */
+export async function getConversation(workspaceId: string, chatflowid: string, chatId: string) {
+  const messages = await (await messageCollection())
+    .find({ workspaceId, chatflowid, chatId }, { projection: { _id: 0, id: 1, role: 1, content: 1, chatType: 1, sessionId: 1, executionId: 1, createdDate: 1 } })
+    .sort({ createdDate: 1 })
+    .limit(1000)
+    .toArray();
+  const feedback = messages.length
+    ? await (await feedbackCollection()).find({ workspaceId, chatflowid, chatId }, { projection: { _id: 0, messageId: 1, rating: 1, content: 1 } }).toArray()
+    : [];
+  const byMessage = new Map(feedback.map((item) => [item.messageId, item]));
+  return messages.map((message) => {
+    const rating = byMessage.get(message.id);
+    return { ...message, ...(rating ? { feedback: { rating: rating.rating, ...(rating.content ? { content: rating.content } : {}) } } : {}) };
+  });
+}
+
+/** Deletes one conversation, or every conversation of the flow, with their ratings. Conversation memory goes with them. */
+export async function deleteConversations(workspaceId: string, chatflowid: string, chatId?: string): Promise<number> {
+  const scope = { workspaceId, chatflowid, ...(chatId ? { chatId } : {}) };
+  const result = await (await messageCollection()).deleteMany(scope);
+  await (await feedbackCollection()).deleteMany(scope);
+  return result.deletedCount ?? 0;
+}
+
+/** Every conversation of a flow for download, grouped by chat, oldest message first. */
+export async function exportConversations(workspaceId: string, chatflowid: string) {
+  const messages = await (await messageCollection())
+    .find({ workspaceId, chatflowid }, { projection: { _id: 0, id: 1, role: 1, content: 1, chatId: 1, sessionId: 1, chatType: 1, executionId: 1, createdDate: 1 } })
+    .sort({ createdDate: 1 })
+    .limit(MESSAGE_EXPORT_LIMIT)
+    .toArray();
+  const feedback = await (await feedbackCollection()).find({ workspaceId, chatflowid }, { projection: { _id: 0, messageId: 1, rating: 1, content: 1 } }).toArray();
+  const byMessage = new Map(feedback.map((item) => [item.messageId, item]));
+  const chats = new Map<string, { chatId: string; sessionId: string; chatType: string; messages: unknown[] }>();
+  for (const message of messages) {
+    let chat = chats.get(message.chatId);
+    if (!chat) { chat = { chatId: message.chatId, sessionId: message.sessionId, chatType: message.chatType, messages: [] }; chats.set(message.chatId, chat); }
+    const rating = byMessage.get(message.id);
+    chat.messages.push({
+      role: message.role === "apiMessage" ? "assistant" : "user",
+      content: message.content,
+      createdDate: new Date(message.createdDate).toISOString(),
+      ...(message.executionId ? { executionId: message.executionId } : {}),
+      ...(rating ? { feedback: { rating: rating.rating, ...(rating.content ? { content: rating.content } : {}) } } : {}),
+    });
+  }
+  return { conversations: Array.from(chats.values()), truncated: messages.length >= MESSAGE_EXPORT_LIMIT };
+}
+

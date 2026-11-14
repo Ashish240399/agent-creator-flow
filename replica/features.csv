@@ -65,7 +65,7 @@ Assistant builder (custom),builders,must,yes,yes,
 OpenAI and Azure hosted assistants,builders,could,yes,no,
 Executions list and trace,observability,must,yes,yes,
 Public share link for an execution,observability,could,yes,no,
-View Messages per flow with stats and export,observability,should,yes,no,
+View Messages per flow with stats and export,observability,should,yes,yes,"S06 /workspace/flows/{id}/messages: filters, stats, transcript, delete one or all, export; newest 5,000 messages per listing"
 Upsert history per store,observability,should,yes,yes,
 Analytics providers (Langfuse LangSmith and others),observability,could,yes,no,
 Evaluations datasets evaluators runs,observability,could,yes,no,paid plan in the original

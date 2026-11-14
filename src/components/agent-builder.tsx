@@ -54,6 +54,7 @@ import { FlowNode, nodeMetadata, statusDotClasses, type CanvasNode, type FlowNod
 import { NodeSettings, type EdgeHandleRemap } from "@/components/node-settings";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
+import Link from "next/link";
 import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1074,7 +1075,10 @@ export function AgentBuilder() {
                   <span className="size-1.5 rounded-full bg-emerald-500" />
                   Agentflow
                 </Badge>
-                {chatId && <span className="font-mono" title={`Chat session ${chatId}. Clear the chat to start a new one.`}>session {chatId.slice(0, 8)}</span>}
+                <span className="flex items-center gap-3">
+                  {flowId && <Link className="text-primary hover:underline" href={`/workspace/flows/${encodeURIComponent(flowId)}/messages`} title="Every conversation with this flow, with feedback">All conversations</Link>}
+                  {chatId && <span className="font-mono" title={`Chat session ${chatId}. Clear the chat to start a new one.`}>session {chatId.slice(0, 8)}</span>}
+                </span>
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
                 {messages.length === 0 ? (
