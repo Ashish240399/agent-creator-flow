@@ -13,12 +13,9 @@ The Replica gap work against Flowise (`replica/`) is done for all the screens it
 - **Vercel project:** `agent-creator-flow` in your team, linked to this GitHub repository.
 - **Production branch: `main`.** Every push to `main` deploys to production; pushes to other branches (such as `dev`) get preview deployments.
 - **Production address:** https://agent-creator-flow.vercel.app (first deployed 2026-11-14 from `main`, build ready in about 1.5 minutes)
-- **Environment variables already set** (production and preview): `MONGODB_DB`, `TRUSTED_PROXY_COUNT=1`, `ALLOW_SERVER_MODEL_KEYS=false`.
-- **Still to add yourself** in Vercel, Project Settings, Environment Variables, as Sensitive, for production and preview:
-  - `MONGODB_URI`: your Atlas connection string. In Atlas, Network Access must allow Vercel (0.0.0.0/0, or Vercel's static IPs on a paid plan).
-  - `APP_SESSION_SECRET` and `CREDENTIALS_ENCRYPTION_KEY`: two different random strings of at least 32 characters, for example from `openssl rand -base64 48`. Never change `CREDENTIALS_ENCRYPTION_KEY` once users have saved credentials: they could no longer be decrypted.
-  - Optional: `OUTBOUND_ALLOWED_HOSTS` (hosts HTTP nodes and custom tools may call) and `RUNTIME_VARIABLES_ALLOWED`.
-  - Then redeploy (Deployments, the latest one, Redeploy) so the new values are used.
+- **Environment variables (production and preview), set 2026-11-14:** `MONGODB_URI` (the same Atlas database as local development), `MONGODB_DB`, `APP_SESSION_SECRET`, `CREDENTIALS_ENCRYPTION_KEY` (the same as local development, so credentials saved from either place decrypt in both), `OUTBOUND_ALLOWED_HOSTS`, `TRUSTED_PROXY_COUNT=1`, `ALLOW_SERVER_MODEL_KEYS=false`. Secrets are stored as Sensitive. No server model keys: every user adds their own in Credentials.
+- **Checked live:** the app reaches MongoDB from Vercel (a lookup of an unknown flow answers "Flow not found"), with no runtime errors.
+- **To change a value:** Vercel, Project Settings, Environment Variables, then redeploy the latest production deployment. Never change `CREDENTIALS_ENCRYPTION_KEY` once credentials are saved: they could no longer be decrypted.
 - **Branch flow:** work on feature branches, merge into `dev` (preview), then merge `dev` into `main` to release.
 
 ## What is built
@@ -51,9 +48,9 @@ The Replica gap work against Flowise (`replica/`) is done for all the screens it
 
 In this order.
 
-1. **Check Phase 3 by hand.** Nothing below has been run against a real database yet: the cloud sessions could not reach MongoDB Atlas.
+1. **Check Phase 3 by hand.** Production is live with the real database, but nothing below has been clicked through yet.
    - Run `npm run dev` with your MongoDB and your own model key, and work through T1 to T12 in `docs/phase-three-checklist.md`.
-   - Run `GATE_APP_URL=<test deployment> npm run gate` (T12).
+   - Run `GATE_APP_URL=https://agent-creator-flow.vercel.app npm run gate` (T12). It creates a throwaway account in the shared database.
    - Try the new pieces once: save a flow as a template and use it; open each built-in template; run the SQL template against a read-only test endpoint; answer a waiting run from Executions; turn on "Run items at the same time" on an Iteration.
    - Look at the widget in Safari and Firefox (the automated test covers Chromium only).
 2. **Publish the SDKs** (yours: needs your npm and PyPI accounts). Choose the package names and licence, add a CI build, publish `packages/sdk` and `packages/sdk-python`.
