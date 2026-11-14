@@ -1,0 +1,82 @@
+feature,area,priority,original,clone,notes
+Sign up and sign in with email and password,accounts,must,yes,yes,
+Canvas: add nodes from a palette and connect them,canvas,must,yes,yes,React Flow; click to add
+Canvas: drag an edge into empty space to add a connected node,canvas,could,yes,no,
+Canvas: undo and redo,canvas,should,yes,no,
+Canvas: copy and paste nodes,canvas,should,yes,no,
+Canvas: minimap zoom and fit view,canvas,should,yes,yes,
+Validation checklist that focuses the node,canvas,must,yes,yes,
+Generate an Agentflow from a text prompt,canvas,could,yes,no,
+Flows list screen with search and card or table view,flows,must,yes,no,today a dropdown in the builder sidebar
+Rename a flow,flows,must,yes,yes,inline name in the top bar
+Delete a flow with confirmation,flows,must,yes,no,API exists; no UI
+Duplicate a flow,flows,must,yes,no,
+Export a flow as JSON without credential IDs,flows,must,yes,no,
+Import a flow from a JSON file,flows,must,yes,no,
+Flow categories or tags,flows,could,yes,no,
+Start node with chat input,agentflow nodes,must,yes,yes,
+Start node with form input,agentflow nodes,should,yes,no,
+LLM node with structured output,agentflow nodes,must,yes,yes,
+Agent node with tools and knowledge,agentflow nodes,must,yes,yes,
+Tool Retriever HTTP nodes,agentflow nodes,must,yes,yes,
+Condition and Condition Agent nodes,agentflow nodes,must,yes,yes,
+Iteration and Loop nodes,agentflow nodes,must,yes,yes,
+Human Input node and tool approval,agentflow nodes,must,yes,yes,
+Direct Reply Custom Function Execute Flow Sticky Note,agentflow nodes,must,yes,yes,
+Summary and summary-buffer memory,agentflow nodes,should,yes,no,all messages and window only
+Parallel execution of independent branches,engine,could,yes,no,
+Human Input inside Iteration or subflow,engine,could,no,no,Flowise also blocks Human Input inside Iteration
+Test chat with streaming and stop,chat,must,yes,yes,
+Markdown and code blocks in the test chat,chat,must,yes,no,plain text today
+Markdown in widget answers,chat,should,yes,no,phase 3 item B3
+Source and used-tool chips in chat,chat,must,yes,yes,
+Feedback thumbs,chat,must,yes,yes,
+Starter prompts,chat,must,yes,yes,
+Follow-up prompts after each answer,chat,should,yes,no,
+Image upload to vision models,chat,should,yes,no,
+File upload into the prompt (full mode),chat,should,yes,no,
+File upload into a vector store (RAG mode),chat,could,yes,no,
+Speech to text,chat,could,yes,no,
+Text to speech,chat,could,yes,no,
+Lead capture form,chat,could,yes,no,
+Input moderation,chat,could,yes,no,
+Post-processing function on the answer,chat,could,yes,no,
+Prediction API with streaming sessions and overrides,api,must,yes,yes,
+Prediction history field for caller-managed memory,api,should,yes,partial,check request schema
+Uploads in the prediction API,api,should,yes,no,
+Abort endpoint,api,must,yes,yes,
+Chat message list and delete API,api,should,yes,no,
+Flow as MCP server,api,should,yes,yes,
+API keys hashed and shown once,api,must,yes,yes,no reveal: hashed keys cannot be shown again (by design)
+Allowed domains rate limit override allow-list,api,must,yes,yes,
+Embed widget popup and full page,ship,must,yes,yes,
+Public chatbot page,ship,must,yes,yes,
+TypeScript SDK,ship,must,yes,partial,built; not published to npm
+Python SDK,ship,should,yes,no,
+Credentials encrypted never returned,resources,must,yes,yes,
+OAuth2 credentials,resources,could,yes,no,
+Variables static and runtime,resources,must,yes,yes,
+Custom tools HTTP and JavaScript,resources,must,yes,yes,
+Remote MCP tools,resources,must,yes,yes,
+Document stores full lifecycle,knowledge,must,yes,yes,
+Document store processing as a background job,knowledge,should,yes,partial,runs inside the request
+Pluggable embeddings and vector stores,knowledge,could,yes,partial,OpenAI plus Atlas only
+Assistant builder (custom),builders,must,yes,yes,
+OpenAI and Azure hosted assistants,builders,could,yes,no,
+Executions list and trace,observability,must,yes,yes,
+Public share link for an execution,observability,could,yes,no,
+View Messages per flow with stats and export,observability,should,yes,no,
+Upsert history per store,observability,should,yes,yes,
+Analytics providers (Langfuse LangSmith and others),observability,could,yes,no,
+Evaluations datasets evaluators runs,observability,could,yes,no,paid plan in the original
+Marketplace of templates,templates,should,yes,no,
+Save a flow as a template,templates,could,yes,no,
+Workspace export and import,flows,could,yes,no,
+Light and dark theme,shell,must,yes,yes,
+Chatflow builder (LangChain component canvas),builders,could,yes,skip,PRD open question; Agentflow covers the use cases
+Teams roles workspaces invites,governance,could,yes,no,phase 4; written fresh (enterprise licence in the original)
+SSO,governance,could,yes,no,phase 4
+Plans metering and billing,governance,could,yes,no,phase 4; needs your own Stripe account
+Queue mode with workers,engine,could,yes,no,phase 4; not possible on the free stack
+250-node integration library,integrations,could,yes,skip,each provider is its own integration; add by customer demand
+Flowise Cloud hosted user base,network,could,yes,skip,their users and data are not part of the product
