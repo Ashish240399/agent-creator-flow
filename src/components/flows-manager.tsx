@@ -1,9 +1,10 @@
 "use client";
 
-import { ArrowLeft, Bot, Copy, Download, LayoutGrid, List, LoaderCircle, MessagesSquare, Pencil, Plus, Search, Trash2, Upload, Workflow, X } from "lucide-react";
+import { ArrowLeft, BookmarkPlus, Bot, Copy, Download, LayoutGrid, LayoutTemplate, List, LoaderCircle, MessagesSquare, Pencil, Plus, Search, Trash2, Upload, Workflow, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { SaveTemplateDialog } from "@/components/save-template-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -75,6 +76,8 @@ export function FlowsManager() {
   const [renaming, setRenaming] = useState<FlowSummary | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [deleting, setDeleting] = useState<FlowSummary | null>(null);
+  const [savingTemplate, setSavingTemplate] = useState<FlowSummary | null>(null);
+  const [savedTemplate, setSavedTemplate] = useState("");
   const [importing, setImporting] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -110,7 +113,7 @@ export function FlowsManager() {
   }, [flows, query]);
 
   const act = async (id: string | null, work: () => Promise<void>) => {
-    setBusyId(id); setError(""); setNotice("");
+    setBusyId(id); setError(""); setNotice(""); setSavedTemplate("");
     try { await work(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Something went wrong"); } finally { setBusyId(null); }
   };
 
@@ -197,12 +200,14 @@ export function FlowsManager() {
           {importing ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Upload aria-hidden="true" />} Import JSON
         </Button>
         <input accept="application/json,.json" aria-label="Flow file to import" className="sr-only" onChange={(event) => { importFile(event.target.files?.[0]); event.target.value = ""; }} ref={fileInput} tabIndex={-1} type="file" />
+        <Link className={buttonVariants({ variant: "outline" })} href="/workspace/templates"><LayoutTemplate aria-hidden="true" /> Templates</Link>
         <Link className={buttonVariants()} href="/?new=1"><Plus aria-hidden="true" /> New flow</Link>
       </div>}
     </div>
 
     {error && <p className="flex items-start justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert"><span>{error}</span><Button aria-label="Dismiss error" className="size-6 shrink-0" onClick={() => setError("")} size="icon" type="button" variant="ghost"><X aria-hidden="true" /></Button></p>}
     {notice && <p className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm" role="status">{notice}</p>}
+    {savedTemplate && <p className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm [overflow-wrap:anywhere]" role="status">Saved &ldquo;{savedTemplate}&rdquo; as a template. <Link className="font-medium text-primary hover:underline" href="/workspace/templates">Open Templates</Link></p>}
 
     {signedOut && <section className="rounded-xl border border-dashed p-10 text-center">
       <h2 className="font-semibold">Sign in to see your flows</h2>
@@ -257,7 +262,7 @@ export function FlowsManager() {
         <NodeBadges flow={flow} />
         <div className="mt-auto flex items-center justify-between gap-2 pt-3">
           <span className="truncate text-xs text-muted-foreground">Updated {formatUpdated(flow.updatedAt)}</span>
-          <RowActions busy={busyId === flow.id} flow={flow} onDelete={setDeleting} onDuplicate={duplicate} onExport={exportFlow} onRename={startRename} />
+          <RowActions busy={busyId === flow.id} flow={flow} onDelete={setDeleting} onDuplicate={duplicate} onExport={exportFlow} onRename={startRename} onSaveTemplate={(item) => { setError(""); setNotice(""); setSavedTemplate(""); setSavingTemplate(item); }} />
         </div>
       </li>)}
     </ul>}
@@ -273,7 +278,7 @@ export function FlowsManager() {
             <td className="px-4 py-2.5 text-muted-foreground">{flow.kind === "assistant" ? "Assistant" : "Agentflow"}</td>
             <td className="px-4 py-2.5"><NodeBadges compact flow={flow} /></td>
             <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">{formatUpdated(flow.updatedAt)}</td>
-            <td className="px-4 py-2.5"><div className="flex justify-end"><RowActions busy={busyId === flow.id} flow={flow} onDelete={setDeleting} onDuplicate={duplicate} onExport={exportFlow} onRename={startRename} /></div></td>
+            <td className="px-4 py-2.5"><div className="flex justify-end"><RowActions busy={busyId === flow.id} flow={flow} onDelete={setDeleting} onDuplicate={duplicate} onExport={exportFlow} onRename={startRename} onSaveTemplate={(item) => { setError(""); setNotice(""); setSavedTemplate(""); setSavingTemplate(item); }} /></div></td>
           </tr>)}
         </tbody>
       </table>
@@ -298,6 +303,8 @@ export function FlowsManager() {
         </form>
       </DialogContent>
     </Dialog>
+
+    <SaveTemplateDialog flow={savingTemplate} onOpenChange={(open) => { if (!open) setSavingTemplate(null); }} onSaved={(template) => setSavedTemplate(template.name)} open={Boolean(savingTemplate)} />
 
     <Dialog onOpenChange={(open) => { if (!open) setDeleting(null); }} open={Boolean(deleting)}>
       <DialogContent>
@@ -331,14 +338,16 @@ type RowActionsProps = {
   onDuplicate: (flow: FlowSummary) => void;
   onExport: (flow: FlowSummary) => void;
   onDelete: (flow: FlowSummary) => void;
+  onSaveTemplate: (flow: FlowSummary) => void;
 };
 
-function RowActions({ flow, busy, onRename, onDuplicate, onExport, onDelete }: RowActionsProps) {
+function RowActions({ flow, busy, onRename, onDuplicate, onExport, onDelete, onSaveTemplate }: RowActionsProps) {
   if (busy) return <LoaderCircle aria-label={`Working on ${flow.name}`} className="size-4 animate-spin text-muted-foreground" />;
   return <div className="flex shrink-0 gap-0.5">
     <Link aria-label={`Conversations with ${flow.name}`} className={buttonVariants({ size: "icon-sm", variant: "ghost" })} href={`/workspace/flows/${encodeURIComponent(flow.id)}/messages`} title="Conversations"><MessagesSquare aria-hidden="true" /></Link>
     <Button aria-label={`Rename ${flow.name}`} onClick={() => onRename(flow)} size="icon-sm" title="Rename" type="button" variant="ghost"><Pencil aria-hidden="true" /></Button>
     <Button aria-label={`Duplicate ${flow.name}`} onClick={() => onDuplicate(flow)} size="icon-sm" title="Duplicate" type="button" variant="ghost"><Copy aria-hidden="true" /></Button>
+    {flow.kind !== "assistant" && <Button aria-label={`Save ${flow.name} as a template`} onClick={() => onSaveTemplate(flow)} size="icon-sm" title="Save as template" type="button" variant="ghost"><BookmarkPlus aria-hidden="true" /></Button>}
     <Button aria-label={`Export ${flow.name} as JSON`} onClick={() => onExport(flow)} size="icon-sm" title="Export JSON" type="button" variant="ghost"><Download aria-hidden="true" /></Button>
     <Button aria-label={`Delete ${flow.name}`} className="hover:text-destructive" onClick={() => onDelete(flow)} size="icon-sm" title="Delete" type="button" variant="ghost"><Trash2 aria-hidden="true" /></Button>
   </div>;

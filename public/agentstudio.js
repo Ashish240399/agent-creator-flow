@@ -55,6 +55,10 @@
   function validColor(value) {
     return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : "";
   }
+  function httpsUrl(value) {
+    if (typeof value !== "string" || value.indexOf("https://") !== 0) return "";
+    try { return new URL(value).protocol === "https:" ? value : ""; } catch (error) { return ""; }
+  }
 
   // BEGIN GENERATED MARKDOWN PARSER (scripts/build-widget-markdown.mjs, from src/lib/markdown.ts). Do not edit by hand.
   var markdown = (function () {
@@ -653,6 +657,9 @@
     "button:focus-visible,textarea:focus-visible{outline:2px solid var(--as-primary);outline-offset:2px}",
     ".launcher{position:fixed;bottom:20px;right:20px;z-index:2147483000;width:56px;height:56px;border-radius:50%;border:0;background:var(--as-primary);color:var(--as-on-primary);display:grid;place-items:center;box-shadow:var(--as-shadow);transition:transform .15s}",
     ".launcher:hover{transform:scale(1.05)}",
+    ".launcher img{width:34px;height:34px;border-radius:50%;object-fit:cover}",
+    ".footer{padding:0 12px 8px;text-align:center;font-size:11px;color:var(--as-muted);overflow-wrap:anywhere}",
+    ".footer a{color:inherit;text-decoration:underline}",
     ":host([data-position=left]) .launcher{right:auto;left:20px}",
     ".panel{display:flex;flex-direction:column;background:var(--as-bg);color:var(--as-text);overflow:hidden}",
     ".panel.popup{position:fixed;z-index:2147483001;bottom:88px;right:20px;width:min(390px,calc(100vw - 32px));height:min(620px,calc(100vh - 120px));border:1px solid var(--as-border);border-radius:16px;box-shadow:var(--as-shadow)}",
@@ -814,8 +821,13 @@
           placeholder: body.placeholder || "Type a message",
           starterPrompts: Array.isArray(body.starterPrompts) ? body.starterPrompts : [],
           chatFeedback: body.chatFeedback === true,
-          primaryColor: validColor(body.primaryColor)
+          primaryColor: validColor(body.primaryColor),
+          footerText: typeof body.footerText === "string" ? body.footerText : "",
+          footerLink: httpsUrl(body.footerLink),
+          showPoweredBy: body.showPoweredBy !== false,
+          launcherIconUrl: httpsUrl(body.launcherIconUrl)
         };
+        self.settingsLoaded = true;
         self.applyTheme();
         self.render();
       })
@@ -830,6 +842,34 @@
     if (color) this.style.setProperty("--as-primary", color);
     this.titleNode.textContent = this.opts.theme.title || this.settings.title;
     this.input.placeholder = this.opts.theme.placeholder || this.settings.placeholder;
+    this.renderFooter();
+    if (this.launcher && this.panel.hidden) this.setLauncherIcon(false);
+  };
+
+  /** Your footer line (linked when a link is set) and, unless turned off, "Powered by Agent Creator". */
+  AgentStudioChatbot.prototype.renderFooter = function () {
+    var footer = this.footer;
+    var settings = this.settings;
+    while (footer.firstChild) footer.removeChild(footer.firstChild);
+    if (settings.footerText) {
+      footer.appendChild(settings.footerLink
+        ? el("a", { href: settings.footerLink, target: "_blank", rel: "noopener noreferrer", text: settings.footerText })
+        : el("span", { text: settings.footerText }));
+    }
+    if (settings.showPoweredBy !== false && this.settingsLoaded) {
+      if (settings.footerText) footer.appendChild(document.createTextNode(" · "));
+      footer.appendChild(el("span", { text: "Powered by Agent Creator" }));
+    }
+    footer.hidden = !footer.firstChild;
+  };
+
+  /** The launcher shows your icon (or the chat icon) while closed, and a close icon while open. */
+  AgentStudioChatbot.prototype.setLauncherIcon = function (open) {
+    var launcher = this.launcher;
+    while (launcher.firstChild) launcher.removeChild(launcher.firstChild);
+    if (open) launcher.innerHTML = ICONS.close;
+    else if (this.settings.launcherIconUrl) launcher.appendChild(el("img", { src: this.settings.launcherIconUrl, alt: "" }));
+    else launcher.innerHTML = ICONS.chat;
   };
 
   AgentStudioChatbot.prototype.build = function () {
@@ -858,8 +898,10 @@
     this.panel = el("div", { class: "panel " + this.opts.mode, role: popup ? "dialog" : "region", "aria-label": "Chat" }, [
       header,
       this.log,
-      el("div", { class: "composer" }, [this.input, this.sendButton])
+      el("div", { class: "composer" }, [this.input, this.sendButton]),
+      this.footer = el("div", { class: "footer" })
     ]);
+    this.footer.hidden = true;
     if (popup) {
       this.launcher = el("button", { class: "launcher", type: "button", "aria-label": "Open chat", "aria-expanded": "false", onclick: function () { self.toggle(); } });
       this.launcher.innerHTML = ICONS.chat;
@@ -877,7 +919,7 @@
     var next = typeof open === "boolean" ? open : this.panel.hidden;
     this.panel.hidden = !next;
     this.launcher.setAttribute("aria-expanded", String(next));
-    this.launcher.innerHTML = next ? ICONS.close : ICONS.chat;
+    this.setLauncherIcon(next);
     this.launcher.setAttribute("aria-label", next ? "Close chat" : "Open chat");
     if (next) { this.input.focus(); this.scrollDown(); } else this.launcher.focus();
   };

@@ -14,3 +14,4 @@ replica/screens/
 replica/diffs/
 __pycache__/
 e2e-screens/
+.superpowers/

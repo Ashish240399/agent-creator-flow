@@ -1,5 +1,7 @@
 import "server-only";
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 // The execution engine has no dependency on Next.js or the database. Persistence happens
 // through the onCheckpoint hook so the engine can move into a worker process later.
 
@@ -109,13 +111,15 @@ export type AgentflowEvent = {
 
 export type RetrievedChunk = { storeId: string; documentId: string; name: string; index: number; text: string; score: number; metadata?: Record<string, unknown> };
 export type AgentToolAction = { name: string; description: string; parameters: Record<string, unknown>; invoke: (args: Record<string, unknown>) => Promise<string> };
-export type HttpResponseType = "json" | "text" | "base64";
+import type { HttpErrorMode, HttpResponseType } from "@/lib/agentflow/http-response";
+export type { HttpErrorMode, HttpResponseType };
 export type HttpNodeRequest = {
   url: string;
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   headers: Record<string, string>;
   body?: string | FormData;
   responseType?: HttpResponseType;
+  errorResponses?: HttpErrorMode;
 };
 
 export type CheckpointSnapshot = {
@@ -509,6 +513,15 @@ function applyStateUpdates(node: FlowNode, ctx: RunContext, previousOutput: stri
   }
 }
 
+/** How many Iteration items run at the same time when the Iteration is set to parallel. */
+export const MAX_PARALLEL_ITEMS = 5;
+
+type ItemScope = {
+  iteration: { item: unknown; index: number };
+  outputs: Map<string, string>;
+  loopCounts: Map<string, number>;
+};
+
 function nextNodeId(edges: FlowEdge[], handle: string | undefined): string | undefined {
   if (handle === undefined) return edges[0]?.target;
   return edges.find((edge) => (edge.sourceHandle ?? "") === handle)?.target;
@@ -579,7 +592,7 @@ export function buildHttpRequest(config: Record<string, unknown>, ctx: RunContex
   }
   const responseValue = String(config.responseType ?? "json");
   const responseType: HttpResponseType = responseValue === "text" ? "text" : responseValue === "base64" || responseValue === "arraybuffer" ? "base64" : "json";
-  return { url: url.toString(), method: method as HttpNodeRequest["method"], headers, ...(body !== undefined ? { body } : {}), responseType };
+  return { url: url.toString(), method: method as HttpNodeRequest["method"], headers, ...(body !== undefined ? { body } : {}), responseType, errorResponses: config.errorResponses === "continue" ? "continue" : "fail" };
 }
 
 type StepResult = {
@@ -630,6 +643,12 @@ export async function runAgentflow(options: RunAgentflowOptions): Promise<RunRes
     runCode: options.runCode,
     outputs: new Map(Object.entries(resume?.outputs ?? {})),
   };
+  // Each Iteration item runs in its own scope: its item, the outputs of the steps inside it and its Loop counts.
+  // Items can then run at the same time without overwriting each other.
+  const itemScope = new AsyncLocalStorage<ItemScope>();
+  const topOutputs = ctx.outputs;
+  Object.defineProperty(ctx, "iteration", { get: () => itemScope.getStore()?.iteration, enumerable: true });
+  Object.defineProperty(ctx, "outputs", { get: () => itemScope.getStore()?.outputs ?? topOutputs, enumerable: true });
 
   const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
@@ -637,7 +656,8 @@ export async function runAgentflow(options: RunAgentflowOptions): Promise<RunRes
 
   // A resumed run replaces the paused step's WAITING event with the step's real result.
   const executed: AgentflowEvent[] = resume ? resume.executed.filter((event) => !(event.status === "WAITING" && event.nodeId === resume.nodeId)) : [];
-  const loopCounts = new Map<string, number>(Object.entries(resume?.loopCounts ?? {}));
+  const topLoopCounts = new Map<string, number>(Object.entries(resume?.loopCounts ?? {}));
+  const loopCountsNow = () => itemScope.getStore()?.loopCounts ?? topLoopCounts;
   let steps = resume?.steps ?? 0;
   let pendingResume = resume && options.humanInput ? { nodeId: resume.nodeId, decision: options.humanInput, agent: resume.agent } : undefined;
   const takeResume = (nodeId: string) => {
@@ -716,6 +736,7 @@ export async function runAgentflow(options: RunAgentflowOptions): Promise<RunRes
     }
 
     if (kind === "loop") {
+      const loopCounts = loopCountsNow();
       const count = loopCounts.get(node.id) ?? 0;
       const maximum = Number(config.maxLoopCount ?? 5);
       if (count < maximum) {
@@ -734,16 +755,27 @@ export async function runAgentflow(options: RunAgentflowOptions): Promise<RunRes
       if (items.length > MAX_ITERATION_ITEMS) throw new AppError(`Iteration supports at most ${MAX_ITERATION_ITEMS} items`, 400);
       started.input = raw;
       const [entry] = iterationEntries(flow, node.id);
-      const outer = ctx.iteration;
-      const results: string[] = [];
-      try {
-        for (const [index, item] of items.entries()) {
-          ctx.iteration = { item, index };
-          results.push(await walk(entry.id, typeof item === "string" ? item : JSON.stringify(item), { parentNodeId: node.id, iterationIndex: index }));
-        }
-      } finally {
-        ctx.iteration = outer;
+      const results: string[] = new Array(items.length);
+      const scopes: ItemScope[] = items.map((item, index) => ({ iteration: { item, index }, outputs: new Map(ctx.outputs), loopCounts: new Map() }));
+      const runItem = (index: number) => itemScope.run(scopes[index], () =>
+        walk(entry.id, typeof items[index] === "string" ? items[index] : JSON.stringify(items[index]), { parentNodeId: node.id, iterationIndex: index }));
+      if (config.parallel === true) {
+        // A small pool: at most MAX_PARALLEL_ITEMS at once, and no new item starts after one fails.
+        let next = 0;
+        let failed = false;
+        const worker = async () => {
+          while (!failed && next < items.length) {
+            const index = next++;
+            try { results[index] = await runItem(index); } catch (error) { failed = true; throw error; }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(MAX_PARALLEL_ITEMS, items.length) }, worker));
+      } else {
+        for (let index = 0; index < items.length; index += 1) results[index] = await runItem(index);
       }
+      // Steps after the Iteration can still read {{ step.output }} of a step inside it: the last item's.
+      const last = scopes.at(-1);
+      if (last) for (const child of flow.nodes) if (parentOf(child) === node.id && last.outputs.has(child.id)) ctx.outputs.set(child.id, last.outputs.get(child.id)!);
       return { output: JSON.stringify(results.map((value) => { try { return JSON.parse(value); } catch { return value; } })) };
     }
 
@@ -883,7 +915,7 @@ export async function runAgentflow(options: RunAgentflowOptions): Promise<RunRes
             previousOutput,
             outputs: Object.fromEntries(ctx.outputs),
             state: { ...ctx.state },
-            loopCounts: Object.fromEntries(loopCounts),
+            loopCounts: Object.fromEntries(topLoopCounts),
             visited: [...visited],
             steps: steps - 1,
             executed: [...executed],

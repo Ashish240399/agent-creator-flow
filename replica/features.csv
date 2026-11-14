@@ -24,7 +24,7 @@ Iteration and Loop nodes,agentflow nodes,must,yes,yes,
 Human Input node and tool approval,agentflow nodes,must,yes,yes,
 Direct Reply Custom Function Execute Flow Sticky Note,agentflow nodes,must,yes,yes,
 Summary and summary-buffer memory,agentflow nodes,should,yes,no,all messages and window only
-Parallel execution of independent branches,engine,could,yes,no,
+Parallel execution of independent branches,engine,could,yes,partial,Iteration items can run at the same time (up to 5); separate branches of a flow still run one after another
 Human Input inside Iteration or subflow,engine,could,no,no,Flowise also blocks Human Input inside Iteration
 Test chat with streaming and stop,chat,must,yes,yes,
 Markdown and code blocks in the test chat,chat,must,yes,yes,one parser for chat and widget; code copy button; unsafe links and raw HTML stay text
@@ -52,7 +52,7 @@ Allowed domains rate limit override allow-list,api,must,yes,yes,
 Embed widget popup and full page,ship,must,yes,yes,
 Public chatbot page,ship,must,yes,yes,
 TypeScript SDK,ship,must,yes,partial,built; not published to npm
-Python SDK,ship,should,yes,no,
+Python SDK,ship,should,yes,partial,"packages/sdk-python, standard library only; built and tested, not published to PyPI"
 Credentials encrypted never returned,resources,must,yes,yes,
 OAuth2 credentials,resources,could,yes,no,
 Variables static and runtime,resources,must,yes,yes,
@@ -69,8 +69,8 @@ View Messages per flow with stats and export,observability,should,yes,yes,"S06 /
 Upsert history per store,observability,should,yes,yes,
 Analytics providers (Langfuse LangSmith and others),observability,could,yes,no,
 Evaluations datasets evaluators runs,observability,could,yes,no,paid plan in the original
-Marketplace of templates,templates,should,yes,no,
-Save a flow as a template,templates,could,yes,no,
+Marketplace of templates,templates,should,yes,yes,"S09 /workspace/templates: all 9 PRD section 6 patterns as built-ins (intent routing, human approval, structured extraction, RAG with relevance check and rewrite loop, research in parts, supervisor with workers, SQL agent with retry, agent as tool, agent handoff); a Yours tab, search, use-case filters, read-only preview; no sharing across workspaces"
+Save a flow as a template,templates,could,yes,yes,from the Flows list and the canvas header; credentials and deployment settings left out; Agentflows only
 Workspace export and import,flows,could,yes,no,
 Light and dark theme,shell,must,yes,yes,
 Chatflow builder (LangChain component canvas),builders,could,yes,skip,PRD open question; Agentflow covers the use cases

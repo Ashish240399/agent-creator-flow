@@ -57,7 +57,7 @@ Result on 2026-11-13 against a production build (`next start`) with a fresh Mong
 
 ## Start here next
 
-Status on 2026-11-13: all Phase 3 features are built and the automated gate passes. The work is **not committed yet** (it sits uncommitted on `dev`). Commit it on a feature branch first, then work through the lists below in order.
+Status on 2026-11-14: every Phase 3 feature is built and committed, and the automated gate passed on 2026-11-13. What is left needs a real database or real browsers, which the cloud sessions could not reach: the manual tests below (T1 to T12), a fresh `npm run gate` run against a test deployment, and publishing the two SDKs (your npm and PyPI accounts). Automated checks that do run without a database: `npm test` (148 unit tests), `npm run test:widget` (8 widget checks in Chromium against a stand-in API) and `npm run test:python` (8 Python SDK tests).
 
 ### 1. Still to test (manual, in a real browser)
 
@@ -86,13 +86,13 @@ Ordered by how much they matter. None of these block the gate.
 | # | Item | Why | Notes |
 |---|---|---|---|
 | B1 | Requests without `Origin` when a flow has allowed domains | **Done 2026-11-14.** | `domainCheckPasses` in `src/lib/agentflow/flow-config.ts`, used by `authorizeFlowRequest`: a valid key with no `Origin` skips the domain list; an unlisted browser origin is still refused. Unit test in `test/phase-three-access.test.mjs`; `scripts/gate-test.mjs` now calls the API without `Origin` and checks a wrong key still gets 401. |
-| B2 | Automated browser test for the widget | The widget was checked once in jsdom from a scratch folder; that script is not in the repo. | Add Playwright (or jsdom as a dev dependency) and a test that loads a page on another origin, embeds the widget, pauses, approves and checks the answer. |
+| B2 | Automated browser test for the widget | **Done 2026-11-14.** | `npm run test:widget` (`scripts/widget-browser.mjs`): the real `agentstudio.js` embedded on a page at another origin, against a stand-in API with real cross-origin requests. Checks settings, streaming, pause and approve with a note, thumbs, reload, new conversation, Escape, full mode, 390px dark mode, footer and launcher icon, and a refused origin. Chromium only: Safari and Firefox are still T6. |
 | B3 | Markdown in widget answers | **Done 2026-11-14.** | One parser, `src/lib/markdown.ts`, builds a tree; the test chat renders it with React (`src/components/markdown.tsx`) and the widget with DOM calls. `npm run build:widget` compiles the same parser to ES5 into `public/agentstudio.js`, and a test fails if that copy is stale. No `innerHTML` on model text; links only http, https and mailto. Headings, lists, code blocks with a copy button, tables, quotes, links, bare URLs. |
-| B4 | Publish the SDK | `packages/sdk` builds (`npx tsc -p packages/sdk`) but is not on npm. | Pick the package name and licence, add a CI build, publish. |
-| B5 | Python SDK | Decided "later" above. | Same surface as the TypeScript SDK: `create_prediction`, streaming iterator, `abort`, `send_feedback`. |
-| B6 | Human Input inside an Iteration or a subflow | Refused today (validation error; a subflow that pauses fails the run). | Needs the checkpoint to store Iteration progress and nested-run state. |
-| B7 | Executions polish | Nice to have. | Auto-refresh while a run is in progress; resume or terminate a WAITING run from the detail view; export a run as JSON. |
-| B8 | Widget extras | From PRD 11.1, not built: file or image upload, text-to-speech, a "powered by" footer toggle, custom launcher icon. | Check the PRD for which of these are in scope for Phase 3 versus later. |
+| B4 | Publish the SDKs | Yours to do: needs your npm and PyPI accounts. | `packages/sdk` builds (`npx tsc -p packages/sdk`); `packages/sdk-python` has a `pyproject.toml`. Pick the package names and licence, add a CI build, publish. |
+| B5 | Python SDK | **Done 2026-11-14.** | `packages/sdk-python`, standard library only: `create_prediction` (with `streaming=True` and `human_input`), `abort`, `send_feedback`, `collect_text`. Tested against a local server: `npm run test:python`. |
+| B6 | Human Input inside an Iteration or a subflow | **Decided: not in Phase 3.** Flowise blocks this too, so it is not a parity gap. | Refused with a validation error, and a subflow that pauses fails the run with a clear message. Allowing it needs the checkpoint to store Iteration progress (harder now that items can run in parallel) and nested-run state. Revisit if users ask. |
+| B7 | Executions polish | **Done 2026-11-14.** | A running run refreshes itself (detail and list); answer a waiting run from its detail with an optional note; stop a running run or end a waiting one; export a run as JSON (`/api/executions/{id}/export`). |
+| B8 | Widget extras | **Partly done 2026-11-14.** | Built: footer text and link, "Powered by" on or off, custom launcher icon (Configuration, Chat tab; https only). Not built, because each needs new server work and is tracked as its own row in `replica/features.csv`: image and file upload, voice input, text-to-speech, the lead form, follow-up prompts. |
 
 ### 3. Where the code is
 
@@ -108,3 +108,10 @@ Ordered by how much they matter. None of these block the gate.
 | SDK | `packages/sdk/` |
 | Assistant builder | `src/components/assistant-builder.tsx`, `src/lib/agentflow/assistant.ts` |
 | Tests | `test/phase-three-hitl.test.mjs`, `test/sandbox.test.mjs`, `test/sdk.test.mjs`, `scripts/gate-test.mjs` |
+
+### 4. Also added on 2026-11-14 (beyond the Phase 3 list)
+
+- **HTTP node: pass error responses on.** A setting on the node; a 4xx or 5xx becomes `{"error", "status", "body"}` for a Condition to branch on, instead of ending the run. Tests: `test/http-node.test.mjs`.
+- **Iteration: run items at the same time.** Up to 5 at once, results in item order, each item with its own `$iteration`, step outputs and Loop counts. Tests: `test/iteration-parallel.test.mjs`.
+- **Templates (S09)**: see `replica/build-log.md`.
+

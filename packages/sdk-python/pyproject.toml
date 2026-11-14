@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-creator"
+version = "0.1.0"
+description = "Python client for Agent Creator flows: predictions, streaming, human input, abort and feedback."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools]
+packages = ["agent_creator"]

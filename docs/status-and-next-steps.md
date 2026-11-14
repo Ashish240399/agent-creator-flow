@@ -1,0 +1,65 @@
+# Status and next steps
+
+Last updated 2026-11-14. Start here when you pick the project up again.
+
+## Where we are
+
+Phases 1, 2 and 3 of the PRD are built and on `dev`. The Phase 3 gate (an external page embeds the widget against a key-protected flow, and a paused run resumes through the API) passed on 2026-11-13. What is left for Phase 3 is checking it by hand against a real database and in real browsers (see "Next" below).
+
+The Replica gap work against Flowise (`replica/`) is done for all the screens it planned: S01 Flows list, M2 Markdown, S06 Conversations and S09 Templates. The feature matrix is `replica/features.csv` and the build log is `replica/build-log.md`.
+
+## What is built
+
+| Area | What you get | Where |
+| --- | --- | --- |
+| Builder | Agentflow canvas with 15 node types, validation, test chat with streaming, stop, Markdown and code copy | `src/components/agent-builder.tsx`, `src/lib/agentflow/` |
+| Flows list (S01) | Search, cards or table, rename, duplicate, export and import JSON, delete, Save as template | `/workspace/flows` |
+| Templates (S09) | 9 built-in patterns (support router, human approval, extraction, documents with retry, research in parts, supervisor with workers, SQL agent, call a specialist flow, front desk handoff), your own templates, preview, Use template; Save as template from the Flows list and the canvas | `/workspace/templates`, `src/lib/agentflow/templates/` |
+| Conversations (S06) | Every chat per flow, with filters, stats, ratings, delete and export | `/workspace/flows/{id}/messages` |
+| Knowledge and tools | Credentials, variables, document stores (PDF, Word, web, text), custom HTTP and JavaScript tools, remote MCP tools | `/workspace/resources`, `/workspace/document-stores`, `/workspace/tools` |
+| Engine | Human Input and tool approval with pause and resume; Loop; Iteration, optionally running up to 5 items at once; HTTP node that can pass error responses on; Custom Function in a QuickJS sandbox | `src/lib/agentflow/engine.ts` |
+| Ship surfaces | Prediction API with streaming, API keys, allowed domains, rate limits, abort, feedback, MCP server per flow, embeddable widget (`public/agentstudio.js`) with footer, "Powered by" switch and launcher icon, public chatbot page | `src/app/api/v1/` |
+| SDKs | TypeScript (`packages/sdk`) and Python (`packages/sdk-python`); both built and tested, neither published | `packages/` |
+| Executions | Every run with its steps; live refresh, answer or end a waiting run, stop a running one, export as JSON | `/workspace/executions` |
+| Assistant builder | Form-based agent with stores and tools | `/workspace/assistants` |
+
+## How to check it
+
+| Command | What it runs | Needs |
+| --- | --- | --- |
+| `npm test` | 148 unit and engine tests (templates run end to end with a stand-in model) | nothing |
+| `npm run typecheck`, `npm run lint` | TypeScript and ESLint | nothing |
+| `npm run test:widget` | 8 widget checks in Chromium against a stand-in API | nothing |
+| `npm run test:python` | 8 Python SDK tests against a local server | Python 3.9+ |
+| `npm run gate` | The Phase 3 gate, 14 checks | a running app and a test database |
+| `npm run e2e`, `npm run e2e:browser` | Flows, test chat and Conversations end to end | a running app and a test database |
+
+## Next
+
+In this order.
+
+1. **Check Phase 3 by hand.** Nothing below has been run against a real database yet: the cloud sessions could not reach MongoDB Atlas.
+   - Run `npm run dev` with your MongoDB and your own model key, and work through T1 to T12 in `docs/phase-three-checklist.md`.
+   - Run `GATE_APP_URL=<test deployment> npm run gate` (T12).
+   - Try the new pieces once: save a flow as a template and use it; open each built-in template; run the SQL template against a read-only test endpoint; answer a waiting run from Executions; turn on "Run items at the same time" on an Iteration.
+   - Look at the widget in Safari and Firefox (the automated test covers Chromium only).
+2. **Publish the SDKs** (yours: needs your npm and PyPI accounts). Choose the package names and licence, add a CI build, publish `packages/sdk` and `packages/sdk-python`.
+3. **Merge `dev` into `main`** once the checks in step 1 pass.
+4. **Remaining should-haves** from `replica/features.csv`, in this order:
+   - Chat uploads: image upload to vision models, file upload into the prompt, uploads in the prediction API (one piece of work).
+   - Follow-up prompts after each answer.
+   - Start node with form input.
+   - Summary and summary-buffer memory.
+   - Chat message list and delete API (the data layer exists for Conversations; it needs a key-authenticated route).
+   - Canvas undo and redo, and copy and paste.
+   - Document store processing as a background job (runs inside the request today).
+5. **Phase 4: teams and billing** (PRD section 13): roles, workspaces, invites, SSO, plans and metering (needs your Stripe account), queue mode, security hardening. Gate: a paying team of three with different roles works in two workspaces under quota.
+6. **Could-haves** when there is demand: text-to-speech and speech-to-text, lead form, input moderation, OAuth2 credentials, analytics providers, evaluations, flow categories, workspace export, Flowise JSON import (Phase 5).
+
+## Decisions to remember
+
+- Human Input inside an Iteration or a subflow stays refused (Flowise blocks it too).
+- Built-in templates are TypeScript modules, not JSON, because the test loader only transpiles `.ts`.
+- Templates that need something from your workspace (a document store, a query endpoint, a flow to call) open with that one field empty, and the validator asks for it.
+- The SQL template only ever sends one read-only query; the endpoint should still use a read-only database user.
+- A secret typed straight into a node's settings (an HTTP header, code) is copied into templates and exports, like in Flowise; only credential references are stripped. Use credentials or variables for secrets.

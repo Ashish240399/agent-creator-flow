@@ -280,6 +280,10 @@ export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">,
     reachable.add(id);
     for (const edge of outgoingEdges(edges, id)) queue.push(edge.target);
     for (const child of iterationEntries(flow, id)) queue.push(child.id);
+    // A Loop runs its target again, so a node only a Loop jumps to is still reachable.
+    const node = nodeById.get(id);
+    const target = node && canonicalNodeKind(node) === "loop" ? nodeConfig(node).loopBackTo : undefined;
+    if (typeof target === "string" && ids.has(target)) queue.push(target);
   }
 
   for (const node of nodes) {
