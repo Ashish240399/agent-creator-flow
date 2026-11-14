@@ -103,6 +103,7 @@ test("deep research splits the question, researches each part, then writes one r
   const calls = fakeModel(t, (system, input) => (system.startsWith("You research") ? `FINDING(${input})` : `REPORT from: ${input}`));
   const result = await runAgentflow({ ...base, flowData: withKey(template("builtin-deep-research").flowData), question: "Should we adopt tool X?" });
   const research = calls.filter((call) => call.system.startsWith("You research")).map((call) => call.input);
+  assert.equal(template("builtin-deep-research").flowData.nodes.find((n) => n.id === "iteration-1").data.config.parallel, true, "sub-questions are researched at the same time");
   assert.deepEqual(research, ["Who uses it?", "What does it cost?"]);
   const report = calls.at(-1).input;
   assert.match(report, /Should we adopt tool X\?/);

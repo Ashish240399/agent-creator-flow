@@ -587,6 +587,13 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
       <Field hint={<>Must resolve to a JSON array, at most 50 items. {chips("arrayInput")}</>} id="iteration-array" label="Array input">
         <Textarea className="min-h-16 font-mono text-xs" id="iteration-array" onChange={(event) => onConfigChange("arrayInput", event.target.value)} placeholder="{{ $flow.state.items }}" value={text("arrayInput", "{{ input }}")} />
       </Field>
+      <div className="flex items-center justify-between gap-3 px-4 pb-4">
+        <div className="grid gap-0.5">
+          <Label htmlFor="iteration-parallel">Run items at the same time</Label>
+          <span className="text-[11px] text-muted-foreground">Up to 5 at once. Results keep the item order. If steps inside update flow state, the item that finishes last wins.</span>
+        </div>
+        <Switch checked={config.parallel === true} id="iteration-parallel" onCheckedChange={(checked) => onConfigChange("parallel", checked)} />
+      </div>
       <p className="px-4 pb-4 text-[11px] leading-relaxed text-muted-foreground">
         Select this Iteration and add nodes from the palette, or drag a node onto it. Children read the current item with <code className="font-mono">{"{{ $iteration }}"}</code> (or a field, <code className="font-mono">{"{{ $iteration.name }}"}</code>) and its position with <code className="font-mono">{"{{ $iteration.index }}"}</code>. The output is a JSON array of each item&apos;s last result.
       </p>

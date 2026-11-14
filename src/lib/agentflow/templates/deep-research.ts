@@ -5,7 +5,7 @@ const researcher = templateNode("agent-1", "agent", "Research one part", 40, 110
 export const deepResearchTemplate: FlowTemplate = {
   id: "builtin-deep-research",
   name: "Research a question in parts",
-  description: "Splits a broad question into a few focused sub-questions, researches each one in turn, then writes a single report from the findings. Attach a search tool or a document store to the research step to ground it in sources.",
+  description: "Splits a broad question into a few focused sub-questions, researches them at the same time, then writes a single report from the findings. Attach a search tool or a document store to the research step to ground it in sources.",
   usecases: ["research", "reports"],
   builtIn: true,
   flowData: {
@@ -16,7 +16,7 @@ export const deepResearchTemplate: FlowTemplate = {
         memory: false,
         structuredOutput: [{ key: "questions", type: "array", description: "3 to 5 self-contained sub-questions" }],
       })),
-      { ...templateNode("iteration-1", "iteration", "Research each part", 680, 120, { arrayInput: "{{ llm-1.output.questions }}" }), width: 460, height: 280 },
+      { ...templateNode("iteration-1", "iteration", "Research each part", 680, 120, { arrayInput: "{{ llm-1.output.questions }}", parallel: true }), width: 460, height: 280 },
       { ...researcher, parentId: "iteration-1" },
       templateNode("llm-2", "llm", "Write the report", 1240, 240, modelConfig("Write a clear report that answers the question from the findings. Start with a short answer, then the details for each part, and end with what is still uncertain. Do not add facts that are not in the findings.", {
         inputMessage: "Question: {{ question }}\n\nFindings, one per sub-question:\n{{ input }}",
