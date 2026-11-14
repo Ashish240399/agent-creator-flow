@@ -198,7 +198,7 @@ export function TemplatesGallery() {
           </div>
           {!template.builtIn && <Button aria-label={`Delete ${template.name}`} className="shrink-0 hover:text-destructive" disabled={busyId === template.id} onClick={() => { setError(null); setDeleting(template); }} size="icon-sm" title="Delete template" type="button" variant="ghost"><Trash2 aria-hidden="true" /></Button>}
         </div>
-        {template.description && <p className="mt-2 line-clamp-3 text-sm break-words text-muted-foreground">{template.description}</p>}
+        {template.description && <p className="mt-2 line-clamp-3 text-sm [overflow-wrap:anywhere] text-muted-foreground">{template.description}</p>}
         {template.usecases.length > 0 && <div className="mt-3 flex flex-wrap gap-1">{template.usecases.map((tag) => <Badge className="max-w-full truncate" key={tag} variant="secondary">{tag}</Badge>)}</div>}
         {error?.id === template.id && !deleting && <p className="mt-3 text-sm text-destructive" role="alert">{error.message}</p>}
         <div className="mt-auto flex flex-wrap justify-end gap-2 pt-4">
@@ -212,8 +212,8 @@ export function TemplatesGallery() {
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-4xl">
         {previewing && <>
           <DialogHeader>
-            <DialogTitle className="pr-8 break-words">{previewing.name}</DialogTitle>
-            <DialogDescription className="break-words whitespace-pre-line">{previewing.description || "No description."}</DialogDescription>
+            <DialogTitle className="pr-8 [overflow-wrap:anywhere]">{previewing.name}</DialogTitle>
+            <DialogDescription className="[overflow-wrap:anywhere] whitespace-pre-line">{previewing.description || "No description."}</DialogDescription>
           </DialogHeader>
           <div className="h-[60vh] min-h-64 overflow-hidden rounded-lg border">
             {previewGraph?.flowData
@@ -234,7 +234,7 @@ export function TemplatesGallery() {
     <Dialog onOpenChange={(open) => { if (!open) setDeleting(null); }} open={Boolean(deleting)}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle className="break-words">Delete the template &ldquo;{deleting?.name}&rdquo;?</DialogTitle>
+          <DialogTitle className="[overflow-wrap:anywhere]">Delete the template &ldquo;{deleting?.name}&rdquo;?</DialogTitle>
           <DialogDescription>It leaves your Yours tab for good. Flows you already made from it are separate copies and keep working.</DialogDescription>
         </DialogHeader>
         {error && deleting && error.id === deleting.id && <p className="text-sm text-destructive" role="alert">{error.message}</p>}

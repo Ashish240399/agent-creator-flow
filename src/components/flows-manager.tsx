@@ -207,7 +207,7 @@ export function FlowsManager() {
 
     {error && <p className="flex items-start justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert"><span>{error}</span><Button aria-label="Dismiss error" className="size-6 shrink-0" onClick={() => setError("")} size="icon" type="button" variant="ghost"><X aria-hidden="true" /></Button></p>}
     {notice && <p className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm" role="status">{notice}</p>}
-    {savedTemplate && <p className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm break-words" role="status">Saved &ldquo;{savedTemplate}&rdquo; as a template. <Link className="font-medium text-primary hover:underline" href="/workspace/templates">Open Templates</Link></p>}
+    {savedTemplate && <p className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm [overflow-wrap:anywhere]" role="status">Saved &ldquo;{savedTemplate}&rdquo; as a template. <Link className="font-medium text-primary hover:underline" href="/workspace/templates">Open Templates</Link></p>}
 
     {signedOut && <section className="rounded-xl border border-dashed p-10 text-center">
       <h2 className="font-semibold">Sign in to see your flows</h2>

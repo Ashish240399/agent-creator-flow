@@ -826,7 +826,7 @@ export function AgentBuilder() {
 
       {savedTemplateName && (
         <div className="absolute top-[112px] left-1/2 z-40 flex min-h-9 max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-emerald-500/30 bg-card px-3 py-2 text-xs shadow-lg" role="status">
-          <span className="min-w-0 break-words">Saved &ldquo;{savedTemplateName}&rdquo; as a template.</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">Saved &ldquo;{savedTemplateName}&rdquo; as a template.</span>
           <Link className="shrink-0 font-medium text-primary hover:underline" href="/workspace/templates">Open Templates</Link>
           <Button aria-label="Dismiss message" className="ml-1 size-6 shrink-0" onClick={() => setSavedTemplateName("")} size="icon" type="button" variant="ghost">
             <X aria-hidden="true" />
