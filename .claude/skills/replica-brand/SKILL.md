@@ -18,8 +18,8 @@ between "a clone" and "your app".
 Tool in this folder:
 
 ```bash
-python3 sweep.py . --avoid "Original Name,Its Company" --domains original.com --colors "#006bff"
-python3 sweep.py . --config replica/brand.json        # same, from the brand file
+python3 .claude/skills/replica-brand/sweep.py . --avoid "Original Name,Its Company" --domains original.com --colors "#006bff"
+python3 .claude/skills/replica-brand/sweep.py . --config replica/brand.json        # same, from the brand file
 ```
 
 Writes `replica/brand.md` and `replica/brand.json` (`avoid`, `domains`,
@@ -63,7 +63,7 @@ Pick a primary brand hue from a different family than the original's (if
 theirs is blue, yours is not a nearby blue). Then:
 
 ```bash
-python3 ../replica-design/contrast.py replica/design/tokens.json
+python3 .claude/skills/replica-design/contrast.py replica/design/tokens.json
 ```
 
 Zero AA failures. Add the original's brand colours to `brand.json` so the
@@ -94,7 +94,7 @@ error) in that voice. All fresh, none echoing the original's phrasing.
 Replace every placeholder name, colour and string. Then:
 
 ```bash
-python3 sweep.py . --config replica/brand.json
+python3 .claude/skills/replica-brand/sweep.py . --config replica/brand.json
 ```
 
 It searches file contents and file names for the original's name (also inside

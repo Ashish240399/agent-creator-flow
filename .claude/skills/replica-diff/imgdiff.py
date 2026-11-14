@@ -23,6 +23,12 @@ Two modes:
 Both images are scaled to the same width (--width, default 480) and compared
 over the shared height. A height difference is reported, not hidden.
 
+A screenshot with almost no edges (a blank page, a failed capture) is not
+scored: the report says BLANK, the JSON has "score": null, and it exits 2.
+Without that, two blank images would score as a perfect layout match.
+
+Exit codes: 0 compared, 1 below --fail-under, 2 unreadable or blank input.
+
 Reads 8 and 16 bit PNGs (grey, RGB, palette, with or without alpha). Interlaced
 PNGs are refused with a message: re-save the screenshot without interlacing.
 """
@@ -246,6 +252,14 @@ def edges(g, threshold):
     return out
 
 
+def is_blank(edge_map, min_density=0.0005):
+    """True when an image has almost no edges: a failed or empty capture."""
+    total = sum(len(row) for row in edge_map)
+    if not total:
+        return True
+    return sum(sum(row) for row in edge_map) / float(total) < min_density
+
+
 def _regions(flags, n_rows, n_cols):
     """Group flagged grid cells into rectangles (4-connected)."""
     seen = set()
@@ -297,6 +311,18 @@ def compare(img_a, img_b, mode="layout", width=480, cols=12, tolerance=24,
         "height_delta_pct": round(height_delta, 1),
     }
 
+    ea = edges(ga, edge_threshold)
+    eb = edges(gray(rb), edge_threshold)
+    blank = [name for name, e in (("original", ea), ("clone", eb)) if is_blank(e)]
+    if blank:
+        # A screenshot with nothing in it is a capture problem, not a score.
+        # Layout mode would call two blank images a perfect match.
+        report["blank"] = blank
+        report["score"] = None
+        report["verdict"] = "blank"
+        report["regions"] = []
+        return report, dim
+
     if mode == "pixel":
         changed = 0
         flags_px = []
@@ -329,8 +355,6 @@ def compare(img_a, img_b, mode="layout", width=480, cols=12, tolerance=24,
                         hits += row[x]
                 flags[r][c] = area > 0 and hits / float(area) > 0.02
     else:
-        ea = edges(ga, edge_threshold)
-        eb = edges(gray(rb), edge_threshold)
         cell = max(1, w // cols)
         n_rows = int(math.ceil(h / float(cell)))
         flags = [[False] * cols for _ in range(n_rows)]
@@ -394,6 +418,15 @@ def verdict(score):
 
 def render_text(report, a_name, b_name):
     lines = []
+    if report.get("blank"):
+        lines.append("  %s vs %s" % (a_name, b_name))
+        both = len(report["blank"]) == 2
+        lines.append("  BLANK  the %s %s. Retake %s in the same"
+                     % (" and ".join(report["blank"]),
+                        "screenshots are empty" if both else "screenshot is empty",
+                        "them" if both else "it"))
+        lines.append("         state and viewport (page loaded, logged in), then compare again.")
+        return "\n".join(lines)
     bar = int(round(report["score"] / 100.0 * 24))
     lines.append("  %s vs %s" % (a_name, b_name))
     lines.append("  %-6s %s%s  %5.1f  %s" % (
@@ -447,6 +480,8 @@ def main(argv=None):
         print(render_text(report, args.original, args.clone))
         if args.out:
             print("  diff image: %s" % args.out)
+    if report.get("blank"):
+        return 2
     if args.fail_under is not None and report["score"] < args.fail_under:
         return 1
     return 0

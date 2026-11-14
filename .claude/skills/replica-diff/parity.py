@@ -134,6 +134,9 @@ def visual_scores(paths):
             data = json.load(fh)
         if "score" not in data:
             raise MatrixError("%s is not imgdiff.py --json output" % p)
+        if data["score"] is None:
+            raise MatrixError("%s: the %s screenshot is blank. Retake it and run "
+                              "imgdiff.py again." % (p, " and ".join(data.get("blank", []))))
         name = data.get("files", {}).get("clone", p)
         scores.append({"file": name, "score": float(data["score"]),
                        "mode": data.get("mode", "layout")})

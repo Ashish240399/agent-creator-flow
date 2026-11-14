@@ -17,7 +17,7 @@ Reads `replica/recon.md` and the screenshots in `replica/screens/`. Writes
 Tailwind mapping, and `replica/design/components.md`.
 
 ```bash
-python3 contrast.py replica/design/tokens.json     # every text pair, WCAG ratio
+python3 .claude/skills/replica-design/contrast.py replica/design/tokens.json     # every text pair, WCAG ratio
 ```
 
 ## The rules
@@ -60,7 +60,7 @@ Add a `pairs` list for every text and background combination the app uses,
 then:
 
 ```bash
-python3 contrast.py replica/design/tokens.json
+python3 .claude/skills/replica-design/contrast.py replica/design/tokens.json
 ```
 
 AA is the floor: 4.5:1 for body text, 3:1 for large text and for input

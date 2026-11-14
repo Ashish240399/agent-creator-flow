@@ -8,3 +8,8 @@ out/
 
 # Built SDK output
 packages/*/dist
+
+# Replica pack: screenshots of the original app are reference only, never shipped or committed
+replica/screens/
+replica/diffs/
+__pycache__/
