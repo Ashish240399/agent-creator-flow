@@ -77,8 +77,13 @@ function fakeCollection() {
         const [[key, direction]] = Object.entries(options.sort);
         candidates = [...candidates].sort((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * direction);
       }
-      const doc = candidates[0];
-      if (!doc) return null;
+      let doc = candidates[0];
+      if (!doc) {
+        if (!options.upsert) return null;
+        doc = Object.fromEntries(Object.entries(filter).filter(([key, value]) => !key.startsWith("$") && (typeof value !== "object" || value instanceof Date)));
+        Object.assign(doc, structuredClone(update.$setOnInsert ?? {}));
+        docs.push(doc);
+      }
       Object.assign(doc, structuredClone(update.$set ?? {}));
       for (const [key, value] of Object.entries(update.$inc ?? {})) doc[key] = (doc[key] ?? 0) + value;
       return structuredClone(doc);

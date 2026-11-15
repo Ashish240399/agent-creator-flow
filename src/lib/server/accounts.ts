@@ -15,6 +15,8 @@ let accountIndexes: Promise<void> | undefined;
 
 type UserRecord = {
   id: string;
+  /** Raised to end every existing session (password change, sign out everywhere). */
+  sessionVersion?: number;
   email: string;
   name: string;
   passwordHash: string;
@@ -93,4 +95,22 @@ export async function authenticateAccount(input: CredentialInput): Promise<Sessi
 
   await ensureHomeMembership(user.id, user.workspaceId);
   return { userId: user.id, workspaceId: user.workspaceId, email: user.email };
+}
+
+/** Changes the password and ends every other session. The caller issues a fresh cookie for this device. */
+export async function changePassword(userId: string, currentPassword: unknown, newPassword: unknown): Promise<void> {
+  const next = z.string().min(10, "Use at least 10 characters").max(128).parse(newPassword);
+  const users = await getUserCollection();
+  const user = await users.findOne({ id: userId });
+  if (!user) throw new AppError("Account not found", 404);
+  if (typeof currentPassword !== "string" || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+    throw new AppError("Your current password is not right", 400);
+  }
+  if (next === currentPassword) throw new AppError("Choose a different password", 400);
+  await users.updateOne({ id: userId }, { $set: { passwordHash: await bcrypt.hash(next, passwordRounds) }, $inc: { sessionVersion: 1 } });
+}
+
+/** Ends every session of the account; the caller issues a fresh cookie for this device. */
+export async function endOtherSessions(userId: string): Promise<void> {
+  await (await getUserCollection()).updateOne({ id: userId }, { $inc: { sessionVersion: 1 } });
 }

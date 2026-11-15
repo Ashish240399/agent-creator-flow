@@ -5,6 +5,7 @@ import "server-only";
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { assignableRoles, can, canManageMember, isRole, type Role } from "@/lib/agentflow/permissions";
+import { recordAudit } from "@/lib/server/audit";
 import { checkSeatQuota, checkWorkspaceQuota } from "@/lib/server/billing";
 import { deleteDocumentStore, listDocumentStores } from "@/lib/server/document-stores";
 import { AppError } from "@/lib/server/errors";
@@ -94,6 +95,11 @@ export async function changeMemberRole(session: Session, userId: string, role: u
   if (userId === session.userId) forbid("You can't change your own role");
   if (!canManageMember(session.role, target.role) || !assignableRoles(session.role).includes(role)) forbid();
   await memberships.updateOne({ workspaceId: session.workspaceId, userId }, { $set: { role, updatedAt: new Date() } });
+  await recordAudit(session, "member.role", await emailOf(userId), { from: target.role, to: role });
+}
+
+async function emailOf(userId: string): Promise<string> {
+  return (await (await users()).findOne({ id: userId }, { projection: { _id: 0, email: 1 } }))?.email ?? userId;
 }
 
 /** Removes a member, or lets someone leave. The owner can't leave or be removed; they delete the workspace instead. */
@@ -104,6 +110,8 @@ export async function removeMember(session: Session, userId: string): Promise<vo
   if (target.role === "owner") forbid("The owner can't be removed. Delete the workspace instead.");
   if (userId !== session.userId && !canManageMember(session.role, target.role)) forbid();
   await memberships.deleteOne({ workspaceId: session.workspaceId, userId });
+  if (userId === session.userId) await recordAudit(session, "member.leave", session.email);
+  else await recordAudit(session, "member.remove", await emailOf(userId), { role: target.role });
 }
 
 // ---- Invites ----
@@ -130,6 +138,7 @@ export async function createInvite(session: Session, input: { email: unknown; ro
   const now = new Date();
   const record: InviteRecord = { id: randomUUID(), tokenHash: hashToken(token), workspaceId: workspace.id, email, role: input.role, invitedBy: session.userId, createdAt: now, expiresAt: new Date(now.getTime() + INVITE_TTL_MS) };
   await invites.insertOne(record);
+  await recordAudit(session, "member.invite", email, { role: input.role });
   return { invite: inviteView(record), token };
 }
 
@@ -146,8 +155,11 @@ export async function listInvites(session: Session): Promise<InviteView[]> {
 
 export async function revokeInvite(session: Session, inviteId: string): Promise<void> {
   if (!can(session.role, "members:manage")) forbid();
-  const result = await (await inviteCollection()).deleteOne({ workspaceId: session.workspaceId, id: inviteId, acceptedAt: { $exists: false } });
-  if (!result.deletedCount) throw new AppError("Invite not found", 404);
+  const invites = await inviteCollection();
+  const invite = await invites.findOne({ workspaceId: session.workspaceId, id: inviteId, acceptedAt: { $exists: false } });
+  if (!invite) throw new AppError("Invite not found", 404);
+  await invites.deleteOne({ workspaceId: session.workspaceId, id: inviteId });
+  await recordAudit(session, "invite.revoke", invite.email);
 }
 
 /** What the invite page shows before accepting. Never says who else is in the workspace. */
@@ -170,6 +182,7 @@ export async function acceptInvite(claims: { userId: string; email: string }, to
   if (!await memberships.findOne({ workspaceId: workspace.id, userId: claims.userId }, { projection: { _id: 1 } })) {
     await checkSeatQuota(workspace, invite.email);
     await memberships.insertOne({ workspaceId: workspace.id, userId: claims.userId, role: invite.role, createdAt: new Date() });
+    await recordAudit({ ...claims, workspaceId: workspace.id }, "member.join", claims.email, { role: invite.role });
   }
   await invites.updateOne({ id: invite.id }, { $set: { acceptedAt: new Date(), acceptedBy: claims.userId } });
   return workspace.id;
@@ -180,14 +193,18 @@ export async function acceptInvite(claims: { userId: string; email: string }, to
 export async function createWorkspace(session: Pick<Session, "userId">, name: unknown): Promise<WorkspaceRecord> {
   const clean = cleanWorkspaceName(name);
   await checkWorkspaceQuota(session.userId);
-  return createWorkspaceRecord(session.userId, clean);
+  const workspace = await createWorkspaceRecord(session.userId, clean);
+  if ("email" in session && typeof session.email === "string") await recordAudit({ userId: session.userId, email: session.email, workspaceId: workspace.id }, "workspace.create", workspace.name);
+  return workspace;
 }
 
 export async function renameWorkspace(session: Session, name: unknown): Promise<WorkspaceRecord> {
   if (!can(session.role, "workspace:manage")) forbid();
   const clean = cleanWorkspaceName(name);
   const { workspaces } = await workspaceCollections();
+  const before = await requireWorkspace(session.workspaceId);
   await workspaces.updateOne({ id: session.workspaceId }, { $set: { name: clean, updatedAt: new Date() } });
+  await recordAudit(session, "workspace.rename", clean, { from: before.name });
   return requireWorkspace(session.workspaceId);
 }
 
@@ -219,5 +236,7 @@ export async function deleteWorkspace(session: Session, confirmName: unknown): P
     const theirs = (await listUserWorkspaces(person.id))[0];
     if (theirs) await people.updateOne({ id: person.id }, { $set: { workspaceId: theirs.id } });
   }
+  // Its own log is gone with it, so the deletion is recorded in the workspace the owner moves to.
+  await recordAudit({ ...session, workspaceId: next.id }, "workspace.delete", workspace.name);
   return next.id;
 }

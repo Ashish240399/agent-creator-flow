@@ -1,5 +1,6 @@
-import { credentialUpdateSchema, deleteCredential, updateCredential } from "@/lib/server/workspace-resources";
+import { credentialUpdateSchema, deleteCredential, listCredentials, updateCredential } from "@/lib/server/workspace-resources";
 import { errorResponse } from "@/lib/server/errors";
+import { recordAudit } from "@/lib/server/audit";
 import { getSession, requirePermission } from "@/lib/server/session";
 
 export const runtime = "nodejs";
@@ -13,7 +14,9 @@ export async function PUT(request: Request, { params }: RouteContext) {
     requirePermission(session, "credentials:manage");
     const { credentialId } = await params;
     const input = credentialUpdateSchema.parse(await request.json());
-    return Response.json({ credential: await updateCredential(session.workspaceId, credentialId, input) });
+    const credential = await updateCredential(session.workspaceId, credentialId, input);
+    await recordAudit(session, "credential.update", credential.name);
+    return Response.json({ credential });
   } catch (error) {
     return errorResponse(error);
   }
@@ -25,7 +28,9 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
     if (!session) return Response.json({ error: "Authentication required" }, { status: 401 });
     requirePermission(session, "credentials:manage");
     const { credentialId } = await params;
+    const name = (await listCredentials(session.workspaceId)).find((item) => item.id === credentialId)?.name ?? credentialId;
     await deleteCredential(session.workspaceId, credentialId);
+    await recordAudit(session, "credential.delete", name);
     return Response.json({ success: true });
   } catch (error) {
     return errorResponse(error);

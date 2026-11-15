@@ -3,6 +3,8 @@
 import { ArrowLeft, Check, Copy, LoaderCircle, LogOut, Plus, Trash2, UserPlus, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { AccountSecurity } from "@/components/account-security";
+import { AuditLog } from "@/components/audit-log";
 import { SsoSettings } from "@/components/sso-settings";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
@@ -221,6 +223,10 @@ export function TeamManager() {
           )}
 
           {can(role, "members:manage") && <SsoSettings isOwner={role === "owner"} />}
+
+          {can(role, "audit:read") && <AuditLog key={me.workspace.id} />}
+
+          <AccountSecurity email={me.user.email} />
 
           {can(role, "workspace:delete") && (
             <section aria-labelledby="danger-title" className="grid gap-3 rounded-xl border border-destructive/30 p-4">

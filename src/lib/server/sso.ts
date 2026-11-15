@@ -12,6 +12,7 @@ import bcrypt from "bcryptjs";
 import { createRemoteJWKSet, jwtVerify, SignJWT, type JWTPayload } from "jose";
 import { isRole, type Role } from "@/lib/agentflow/permissions";
 import { planHasSso } from "@/lib/agentflow/plans";
+import { recordAudit } from "@/lib/server/audit";
 import { checkSeatQuota, planOf } from "@/lib/server/billing";
 import { AppError, requireEnvironment } from "@/lib/server/errors";
 import { getDatabase } from "@/lib/server/mongo";
@@ -121,12 +122,14 @@ export async function saveSsoConnection(session: Session, input: Record<string, 
     updatedAt: now,
   };
   await items.updateOne({ workspaceId: session.workspaceId }, { $set: record }, { upsert: true });
+  await recordAudit(session, "sso.update", issuer, { enabled: record.enabled, requireSso: record.requireSso, defaultRole: record.defaultRole, secretChanged: Boolean(secret) });
   return view(record);
 }
 
 export async function deleteSsoConnection(session: Session): Promise<void> {
   if (session.role !== "owner") forbid("Only the workspace owner can remove single sign-on");
   await (await collection()).deleteOne({ workspaceId: session.workspaceId });
+  await recordAudit(session, "sso.delete", "single sign-on");
 }
 
 export async function addSsoDomain(session: Session, rawDomain: unknown): Promise<SsoConnectionView> {
@@ -139,6 +142,7 @@ export async function addSsoDomain(session: Session, rawDomain: unknown): Promis
   if (connection.domains.length >= 20) throw new AppError("A connection can have up to 20 domains", 400);
   const domains = [...connection.domains, { domain, token: randomBytes(18).toString("base64url") }];
   await items.updateOne({ workspaceId: session.workspaceId }, { $set: { domains, updatedAt: new Date() } });
+  await recordAudit(session, "sso.domain.add", domain);
   return view({ ...connection, domains });
 }
 
@@ -150,6 +154,7 @@ export async function removeSsoDomain(session: Session, rawDomain: unknown): Pro
   if (!connection) throw new AppError("Single sign-on is not set up", 404);
   const domains = connection.domains.filter((item) => item.domain !== domain);
   await items.updateOne({ workspaceId: session.workspaceId }, { $set: { domains, updatedAt: new Date() } });
+  await recordAudit(session, "sso.domain.remove", domain);
   return view({ ...connection, domains });
 }
 
@@ -174,6 +179,7 @@ export async function verifySsoDomain(session: Session, rawDomain: unknown): Pro
   }
   const domains = connection.domains.map((item) => (item.domain === domain ? { ...item, verifiedAt: new Date() } : item));
   await items.updateOne({ workspaceId: session.workspaceId }, { $set: { domains, updatedAt: new Date() } });
+  await recordAudit(session, "sso.domain.verify", domain);
   return view({ ...connection, domains });
 }
 

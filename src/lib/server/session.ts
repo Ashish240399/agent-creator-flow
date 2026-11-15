@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import { can, type Permission, type Role } from "@/lib/agentflow/permissions";
 import { AppError, requireEnvironment } from "@/lib/server/errors";
+import { getDatabase } from "@/lib/server/mongo";
 import { resolveMembership } from "@/lib/server/workspaces";
 
 export const SESSION_COOKIE = "agent_builder_session";
@@ -15,6 +16,8 @@ export type SessionClaims = {
   userId: string;
   workspaceId: string;
   email: string;
+  /** Read from the token; set by createSessionToken from the account. */
+  sessionVersion?: number;
 };
 
 /** A checked session: the claims plus the role the user has in that workspace right now. */
@@ -28,8 +31,15 @@ function sessionKey(): Uint8Array {
   return new TextEncoder().encode(secret);
 }
 
+/** The account's current session version; changing the password or signing out everywhere raises it. */
+async function sessionVersionOf(userId: string): Promise<number | null> {
+  const user = await (await getDatabase()).collection<{ id: string; sessionVersion?: number }>("users").findOne({ id: userId }, { projection: { _id: 0, sessionVersion: 1 } });
+  return user ? user.sessionVersion ?? 0 : null;
+}
+
 export async function createSessionToken(session: SessionClaims): Promise<string> {
-  return new SignJWT({ workspaceId: session.workspaceId, email: session.email })
+  const sv = (await sessionVersionOf(session.userId)) ?? 0;
+  return new SignJWT({ workspaceId: session.workspaceId, email: session.email, sv })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuer(SESSION_ISSUER)
     .setSubject(session.userId)
@@ -48,6 +58,9 @@ export async function getSession(): Promise<Session | null> {
   if (!token) return null;
   const claims = await readSessionToken(token);
   if (!claims) return null;
+  // A cookie from before a password change or "sign out everywhere" no longer works.
+  const version = await sessionVersionOf(claims.userId);
+  if (version === null || version !== claims.sessionVersion) return null;
   const membership = await resolveMembership(claims.userId, claims.workspaceId);
   return membership ? { ...claims, workspaceId: membership.workspaceId, role: membership.role } : null;
 }
@@ -82,6 +95,8 @@ export async function readSessionToken(token: string): Promise<SessionClaims | n
       userId: payload.sub,
       workspaceId: payload.workspaceId,
       email: payload.email,
+      // Cookies issued before session versions existed count as version 0, so nobody is signed out by the change.
+      sessionVersion: typeof payload.sv === "number" ? payload.sv : 0,
     };
   } catch {
     return null;

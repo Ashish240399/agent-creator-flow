@@ -21,6 +21,8 @@ const exempt = new Map([
   ["auth/logout/route.ts POST", "signing out"],
   ["auth/register/route.ts POST", "creating an account"],
   ["auth/sso/start/route.ts POST", "starting a sign-in"],
+  ["auth/password/route.ts POST", "changing your own password"],
+  ["auth/sessions/route.ts DELETE", "signing yourself out everywhere"],
   ["invites/[token]/route.ts POST", "accepting an invite: checked against the invited email, not a role"],
 ]);
 
