@@ -11,6 +11,8 @@ import { generateFollowUps } from "@/lib/agentflow/follow-ups";
 import { checkFormValues, formQuestion, formValuesSchema, FormError, startFormOf, type FormValues } from "@/lib/agentflow/start-form";
 import type { FlowDefinition } from "@/lib/agentflow/types";
 import { attachmentText, checkUploads, questionWithoutAttachments, uploadCapabilities, uploadsSchema, UploadError, type ChatImage, type UploadSummary } from "@/lib/agentflow/uploads";
+import { buildRunTrace } from "@/lib/agentflow/analytics";
+import { analyticsEnabled, inBackground, sendRunAnalytics } from "@/lib/server/analytics";
 import { consumeUsage } from "@/lib/server/billing";
 import { addChatMessage, loadSessionHistory } from "@/lib/server/chat-messages";
 import { extractFileText, retrieveStoreChunks } from "@/lib/server/document-stores";
@@ -212,7 +214,26 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
 
   const base = { workspaceId, chatflowid: flowId, chatId, sessionId, chatType };
 
+  // Sends the run to the flow's analytics providers after the response; never affects the run.
+  const report = (details: { startedAt: Date; answer: string; status: string; executed: AgentflowEvent[]; error?: string }) => {
+    if (!analyticsEnabled(access.config)) return;
+    const trace = buildRunTrace({
+      flowId,
+      flowName: flow.name,
+      executionId,
+      chatId,
+      sessionId,
+      question: questionWithoutAttachments(question),
+      categories: flow.categories,
+      chatType,
+      endedAt: new Date(),
+      ...details,
+    });
+    inBackground(() => sendRunAnalytics(workspaceId, flowId, access.config, trace));
+  };
+
   const run = async (callbacks: RunCallbacks = {}): Promise<FlowRunOutcome> => {
+    const startedAt = new Date();
     const controller = new AbortController();
     localRuns.set(executionId, controller);
     const signal = requestSignal ? AbortSignal.any([requestSignal, controller.signal]) : controller.signal;
@@ -304,6 +325,7 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
         ...(result.action ? { action: result.action } : {}),
         ...(followUpPrompts.length ? { followUpPrompts } : {}),
       });
+      report({ startedAt, answer: result.text, status: result.action ? "WAITING" : "FINISHED", executed: result.executed });
       return {
         text: result.text,
         question: questionWithoutAttachments(question),
@@ -319,6 +341,7 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
       };
     } catch (error) {
       await finishExecution(workspaceId, executionId, statusFromError(error)).catch(() => undefined);
+      report({ startedAt, answer: "", status: statusFromError(error), executed: [], error: safeErrorMessage(error) });
       throw error;
     } finally {
       clearInterval(poll);

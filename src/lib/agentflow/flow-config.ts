@@ -54,6 +54,21 @@ export const flowConfigSchema = z.object({
     nodeId: z.string().max(120).default(""),
     instructions: z.string().trim().max(1000).default(""),
   }).default({}),
+  /** Send each run as a trace, with a span per step, to Langfuse and/or LangSmith (Phase 5). */
+  analytics: z.object({
+    langfuse: z.object({
+      enabled: z.boolean().default(false),
+      credentialId: z.string().max(80).default(""),
+      /** Langfuse "release" on each trace, for example a version name. */
+      release: z.string().trim().max(80).default(""),
+    }).default({}),
+    langsmith: z.object({
+      enabled: z.boolean().default(false),
+      credentialId: z.string().max(80).default(""),
+      /** LangSmith project the runs go to. Empty means "default". */
+      project: z.string().trim().max(120).default(""),
+    }).default({}),
+  }).default({}),
   starterPrompts: z.array(z.string().trim().min(1).max(200)).max(10).default([]),
   chatFeedback: z.boolean().default(false),
   /** Defaults for the agentstudio widget and the public chatbot page. The embed code can override them. */
@@ -72,6 +87,9 @@ export const flowConfigSchema = z.object({
 });
 
 export type FlowConfig = z.infer<typeof flowConfigSchema>;
+
+/** Settings for one analytics provider. */
+export type AnalyticsSettings = FlowConfig["analytics"]["langfuse"];
 
 export const DEFAULT_FLOW_CONFIG: FlowConfig = flowConfigSchema.parse({});
 

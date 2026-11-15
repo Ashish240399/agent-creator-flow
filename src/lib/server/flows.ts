@@ -7,7 +7,9 @@ import { flowConfigSchema, readFlowConfig, type FlowConfig } from "@/lib/agentfl
 import { MAX_CATEGORIES, MAX_CATEGORY_LENGTH, normalizeCategories } from "@/lib/agentflow/flow-categories";
 import { clampFlowName, copyName, MAX_FLOW_NAME_LENGTH } from "@/lib/agentflow/flow-transfer";
 import { FlowDefinitionSchema, type FlowRecord } from "@/lib/agentflow/types";
+import { ANALYTICS_PROVIDERS, CREDENTIAL_TYPES } from "@/lib/agentflow/credential-types";
 import { apiKeyExists } from "@/lib/server/api-keys";
+import { credentialProviderOf } from "@/lib/server/workspace-resources";
 import { deleteConversations } from "@/lib/server/chat-messages";
 import { AppError } from "@/lib/server/errors";
 import { getDatabase } from "@/lib/server/mongo";
@@ -146,6 +148,13 @@ export async function getFlowConfig(workspaceId: string, flowId: string): Promis
 export async function updateFlowConfig(workspaceId: string, flowId: string, input: unknown): Promise<FlowConfig> {
   const config = flowConfigSchema.parse(input);
   if (config.apiKeyId && !await apiKeyExists(workspaceId, config.apiKeyId)) throw new AppError("The selected API key no longer exists", 400);
+  for (const provider of ANALYTICS_PROVIDERS) {
+    const settings = config.analytics[provider];
+    if (!settings.enabled) continue;
+    const label = CREDENTIAL_TYPES[provider].label;
+    if (!settings.credentialId) throw new AppError(`Choose a ${label} credential, or turn ${label} off`, 400);
+    if (await credentialProviderOf(workspaceId, settings.credentialId) !== provider) throw new AppError(`The selected ${label} credential no longer exists`, 400);
+  }
   const result = await (await flowCollection()).findOneAndUpdate(
     { workspaceId, id: flowId },
     { $set: { config, updatedAt: new Date() } },

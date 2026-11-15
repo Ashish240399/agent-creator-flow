@@ -67,6 +67,13 @@ function normalizeFields(
     if (!next && !("optional" in field && field.optional)) throw new AppError(`Enter ${field.label.toLowerCase()} for this ${definition.label} credential`, 400);
     if (next) result[field.name] = next;
   }
+  for (const name of ["baseUrl", "endpoint"]) {
+    if (!result[name]) continue;
+    let url: URL | undefined;
+    try { url = new URL(result[name]); } catch { /* reported below */ }
+    if (!url || url.protocol !== "https:" || url.username || url.password) throw new AppError(`Enter an https:// address for the ${definition.label} ${name === "baseUrl" ? "host" : "endpoint"}`, 400);
+    result[name] = url.origin + url.pathname.replace(/\/+$/, "");
+  }
   if (provider === "httpApiKey" && result.headerName && !/^[A-Za-z0-9-]{1,60}$/.test(result.headerName)) {
     throw new AppError("Header name may contain letters, digits and hyphens only", 400);
   }
@@ -390,6 +397,13 @@ export async function resolveWorkspaceVariables(
     result[record.name] = value;
   }
   return result;
+}
+
+/** The provider of a credential in this workspace, or null when there is no such credential. */
+export async function credentialProviderOf(workspaceId: string, id: string): Promise<CredentialProvider | null> {
+  const { credentials } = await collections();
+  const record = await credentials.findOne({ workspaceId, id }, { projection: { provider: 1 } });
+  return record?.provider ?? null;
 }
 
 export async function resolveCredentialSecrets(

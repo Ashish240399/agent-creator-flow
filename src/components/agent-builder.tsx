@@ -312,7 +312,10 @@ const paletteItems: { type: NodeKind; label: string; detail: string; badge: stri
 /** Restores container sizes and keeps children inside their Iteration. */
 function canvasNodesFrom(saved: FlowDefinition["nodes"]): CanvasNode[] {
   return parentsFirst(saved.map((node) => {
-    const restored = { ...node, type: "agentFlowNode" } as CanvasNode;
+    // Flows made through the API or imported as a bare graph may lack a label or config; the canvas reads both.
+    const config = node.data.config && typeof node.data.config === "object" && !Array.isArray(node.data.config) ? node.data.config : {};
+    const label = typeof node.data.label === "string" ? node.data.label : String(node.data.nodeType ?? "Step");
+    const restored = { ...node, type: "agentFlowNode", data: { ...node.data, label, config } } as CanvasNode;
     if (node.parentId) restored.extent = "parent";
     if (node.width && node.height) { restored.width = node.width; restored.height = node.height; }
     return restored;

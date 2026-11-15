@@ -11,8 +11,11 @@ export type CredentialField = {
 
 export type CredentialTypeDefinition = {
   label: string;
-  /** "model" credentials authenticate chat or embedding providers; "http" credentials authenticate HTTP nodes. */
-  category: "model" | "http";
+  /**
+   * "model" credentials authenticate chat or embedding providers; "http" credentials authenticate HTTP nodes;
+   * "analytics" credentials send run traces to Langfuse or LangSmith (Configuration > Analytics).
+   */
+  category: "model" | "http" | "analytics";
   fields: CredentialField[];
 };
 
@@ -63,6 +66,23 @@ export const CREDENTIAL_TYPES = {
       { name: "apiKey", label: "API key", secret: true },
     ],
   },
+  langfuse: {
+    label: "Langfuse",
+    category: "analytics",
+    fields: [
+      { name: "publicKey", label: "Public key", secret: false, placeholder: "pk-lf-…" },
+      { name: "secretKey", label: "Secret key", secret: true, placeholder: "sk-lf-…" },
+      { name: "baseUrl", label: "Host", secret: false, optional: true, placeholder: "https://cloud.langfuse.com" },
+    ],
+  },
+  langsmith: {
+    label: "LangSmith",
+    category: "analytics",
+    fields: [
+      { name: "apiKey", label: "API key", secret: true, placeholder: "lsv2_…" },
+      { name: "endpoint", label: "Endpoint", secret: false, optional: true, placeholder: "https://api.smith.langchain.com" },
+    ],
+  },
 } as const satisfies Record<string, CredentialTypeDefinition>;
 
 export type CredentialProvider = keyof typeof CREDENTIAL_TYPES;
@@ -108,3 +128,7 @@ export function modelProviderOf(config: Record<string, unknown>): ModelProvider 
 }
 
 export const HTTP_CREDENTIAL_PROVIDERS: CredentialProvider[] = ["httpBearer", "httpBasic", "httpApiKey"];
+
+/** Where a flow's run traces can be sent. */
+export type AnalyticsProvider = "langfuse" | "langsmith";
+export const ANALYTICS_PROVIDERS: AnalyticsProvider[] = ["langfuse", "langsmith"];

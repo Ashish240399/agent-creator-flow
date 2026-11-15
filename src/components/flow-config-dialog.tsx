@@ -2,6 +2,7 @@
 
 import { Check, Copy, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { AnalyticsSettings } from "@/components/analytics-settings";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -145,11 +146,12 @@ export function FlowConfigDialog({ open, onOpenChange, flowId, flowName, nodes, 
         {error && <p className="rounded-md border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive" role="alert">{error}</p>}
         {loading ? <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />Loading</div> : (
           <Tabs defaultValue="security">
-            <TabsList className="grid w-full grid-cols-4">
+            <TabsList className="grid w-full grid-cols-3 group-data-horizontal/tabs:h-auto sm:grid-cols-5">
               <TabsTrigger value="security">Security</TabsTrigger>
               <TabsTrigger value="overrides">Overrides</TabsTrigger>
               <TabsTrigger value="chat">Chat</TabsTrigger>
-              <TabsTrigger value="api">Use in your app</TabsTrigger>
+              <TabsTrigger value="analytics">Analytics</TabsTrigger>
+              <TabsTrigger className="col-span-2 sm:col-span-1" value="api">Use in your app</TabsTrigger>
             </TabsList>
 
             <TabsContent className="mt-4 grid gap-3" value="security">
@@ -271,6 +273,10 @@ export function FlowConfigDialog({ open, onOpenChange, flowId, flowName, nodes, 
                 <label className="flex items-center justify-between gap-3 text-sm" htmlFor="chatbot-powered-by"><span>Show &ldquo;Powered by Agent Creator&rdquo;</span><Switch checked={chatbot.showPoweredBy} id="chatbot-powered-by" onCheckedChange={(checked) => setChatbot({ showPoweredBy: checked })} /></label>
                 <p className="text-xs text-muted-foreground">Defaults for the agentstudio widget; the embed code can override them. {publicPage ? <>Public page: <a className="text-primary underline" href={publicPage} rel="noopener" target="_blank">{publicPage}</a></> : "Make the flow public without a key to get a shareable chatbot page."}</p>
               </div>
+            </TabsContent>
+
+            <TabsContent className="mt-4 grid gap-3" value="analytics">
+              <AnalyticsSettings flowId={flowId} onChange={(analytics) => patch({ analytics })} value={config.analytics ?? DEFAULT_FLOW_CONFIG.analytics} />
             </TabsContent>
 
             <TabsContent className="mt-4 grid gap-3" value="api">
