@@ -23,7 +23,7 @@ Condition and Condition Agent nodes,agentflow nodes,must,yes,yes,
 Iteration and Loop nodes,agentflow nodes,must,yes,yes,
 Human Input node and tool approval,agentflow nodes,must,yes,yes,
 Direct Reply Custom Function Execute Flow Sticky Note,agentflow nodes,must,yes,yes,
-Summary and summary-buffer memory,agentflow nodes,should,yes,no,all messages and window only
+Summary and summary-buffer memory,agentflow nodes,should,yes,yes,"Agent and LLM memory types; the node's own model writes the summary; tokens estimated at 4 characters"
 Parallel execution of independent branches,engine,could,yes,partial,Iteration items can run at the same time (up to 5); separate branches of a flow still run one after another
 Human Input inside Iteration or subflow,engine,could,no,no,Flowise also blocks Human Input inside Iteration
 Test chat with streaming and stop,chat,must,yes,yes,

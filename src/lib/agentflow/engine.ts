@@ -373,6 +373,17 @@ async function callModel(
 
   if (systemPrompt.length > 28_000) throw new AppError("System prompt is too long after resolving variables", 400);
 
+  // Summary memory types replace older turns with a summary the same model writes.
+  if (!resume && isSummaryMemory(config) && history.length) {
+    const buffer = config.memoryType === "conversationSummaryBuffer";
+    const { older, recent } = buffer ? splitForSummaryBuffer(history, summaryTokenLimit(config)) : { older: history, recent: [] };
+    if (older.length) {
+      const summary = await summarizeConversation(model, older, signal);
+      if (summary) systemPrompt += `\n\nSummary of the conversation so far:\n${summary}`;
+    }
+    history = recent;
+  }
+
   const messages: BaseMessage[] = [
     new SystemMessage(systemPrompt),
     ...history.map((message) => (message.role === "assistant" ? new AIMessage(message.content) : new HumanMessage(message.content))),
@@ -520,9 +531,55 @@ async function callModel(
   return { text: output, sources, usedTools: [] };
 }
 
+const DEFAULT_SUMMARY_TOKEN_LIMIT = 2000;
+
+function isSummaryMemory(config: Record<string, unknown>): boolean {
+  return config.memory !== false && (config.memoryType === "conversationSummary" || config.memoryType === "conversationSummaryBuffer");
+}
+
+function summaryTokenLimit(config: Record<string, unknown>): number {
+  const value = config.maxTokenLimit;
+  return typeof value === "number" && Number.isFinite(value) && value >= 100 ? Math.min(100_000, Math.floor(value)) : DEFAULT_SUMMARY_TOKEN_LIMIT;
+}
+
+/** A quick token estimate (about 4 characters a token), close enough to size a memory buffer. */
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+/**
+ * Summary buffer memory: keeps the most recent messages that fit in the token limit, as whole turns where possible,
+ * and returns the older ones to summarize.
+ */
+export function splitForSummaryBuffer(history: ChatHistoryItem[], tokenLimit: number): { older: ChatHistoryItem[]; recent: ChatHistoryItem[] } {
+  let used = 0;
+  let start = history.length;
+  while (start > 0) {
+    const cost = estimateTokens(history[start - 1].content);
+    if (used + cost > tokenLimit) break;
+    used += cost;
+    start -= 1;
+  }
+  // Don't start the kept part with an assistant reply cut off from its question.
+  if (start < history.length && history[start].role === "assistant") start += 1;
+  return { older: history.slice(0, start), recent: history.slice(start) };
+}
+
+const SUMMARY_INSTRUCTIONS =
+  "Summarize the conversation below between a user and an assistant in a few sentences. Keep names, numbers, decisions, open questions and anything the user asked to remember. Write only the summary.";
+
+async function summarizeConversation(model: ReturnType<typeof createChatModel>, older: ChatHistoryItem[], signal: AbortSignal): Promise<string> {
+  // The most recent part matters most; very long histories keep their last 60,000 characters.
+  const transcript = formatHistory(older).slice(-60_000);
+  const stream = await model.stream([new SystemMessage(SUMMARY_INSTRUCTIONS), new HumanMessage(transcript)], { signal });
+  let text = "";
+  for await (const chunk of stream) text += textFromChunk(chunk.content);
+  return text.trim().slice(0, 8000);
+}
+
 function memoryFor(config: Record<string, unknown>, history: ChatHistoryItem[]): ChatHistoryItem[] {
   if (config.memory === false) return [];
-  if (config.memoryType === "allMessages") return history.slice(-200);
+  if (config.memoryType === "allMessages" || isSummaryMemory(config)) return history.slice(-200);
   const windowSize = typeof config.memoryWindow === "number" && config.memoryWindow > 0 ? Math.floor(config.memoryWindow) : DEFAULT_MEMORY_WINDOW;
   // A window counts turns; each turn is a user and an assistant message.
   return history.slice(-windowSize * 2);

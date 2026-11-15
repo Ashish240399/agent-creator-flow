@@ -273,6 +273,13 @@ function ConditionEditor({ config, onConfigChange, onRemapSourceHandles }: Pick<
   );
 }
 
+const MEMORY_TYPE_LABELS: Record<string, string> = {
+  allMessages: "All messages",
+  windowSize: "Window of recent turns",
+  conversationSummary: "Summary",
+  conversationSummaryBuffer: "Summary buffer",
+};
+
 const FIELD_TYPE_LABELS: Record<FormField["type"], string> = { string: "Text", number: "Number", boolean: "Yes or no", options: "Choice" };
 
 /** The Start node's form fields. Stored raw so half-typed names and options survive while editing. */
@@ -554,14 +561,22 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
         {memoryOn && (
           <Field id="node-memory-type" label="Memory type">
             <Select onValueChange={(value) => onConfigChange("memoryType", String(value ?? "windowSize"))} value={text("memoryType", "windowSize")}>
-              <SelectTrigger className="w-full" id="node-memory-type"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="allMessages">All messages</SelectItem><SelectItem value="windowSize">Window of recent turns</SelectItem></SelectContent>
+              <SelectTrigger className="w-full" id="node-memory-type"><SelectValue>{(value: string) => MEMORY_TYPE_LABELS[value] ?? value}</SelectValue></SelectTrigger>
+              <SelectContent>{Object.entries(MEMORY_TYPE_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
             </Select>
           </Field>
         )}
         {memoryOn && text("memoryType", "windowSize") === "windowSize" && (
           <Field hint="How many recent user and assistant turns to include." id="node-memory-window" label="Window size">
             <Input id="node-memory-window" max={50} min={1} onChange={(event) => onConfigChange("memoryWindow", Number(event.target.value))} type="number" value={Number(config.memoryWindow ?? 20)} />
+          </Field>
+        )}
+        {memoryOn && text("memoryType") === "conversationSummary" && (
+          <p className="px-4 pb-4 text-[11px] leading-relaxed text-muted-foreground">Earlier turns are replaced by a summary this node&apos;s model writes: one extra model call per message once there is history.</p>
+        )}
+        {memoryOn && text("memoryType") === "conversationSummaryBuffer" && (
+          <Field hint="Recent messages up to this many tokens are sent as they are; older ones are summarized by this node's model." id="node-memory-token-limit" label="Token limit">
+            <Input id="node-memory-token-limit" max={100000} min={100} onChange={(event) => onConfigChange("maxTokenLimit", Number(event.target.value))} type="number" value={Number(config.maxTokenLimit ?? 2000)} />
           </Field>
         )}
         <UpdateFlowState config={config} onConfigChange={onConfigChange} stateKeys={stateKeys} />
