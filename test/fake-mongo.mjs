@@ -10,6 +10,7 @@ function matchValue(actual, expected) {
       if (op === "$in") return value.includes(actual);
       if (op === "$gte") return actual >= value;
       if (op === "$lte") return actual <= value;
+      if (op === "$exists") return value ? actual !== undefined : actual === undefined;
       throw new Error(`fake-mongo: unsupported operator ${op}`);
     });
   }

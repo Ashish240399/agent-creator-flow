@@ -48,6 +48,7 @@ import {
   Trash2,
   Undo2,
   Redo2,
+  Users,
   Wrench,
   X,
 } from "lucide-react";
@@ -82,6 +83,7 @@ import { uploadCapabilities } from "@/lib/agentflow/uploads";
 import { formDefinitionIssues, formQuestion, startFormOf, type FormValues } from "@/lib/agentflow/start-form";
 import { StartFormView } from "@/components/start-form-view";
 import { useCanvasHistory } from "@/components/use-canvas-history";
+import { WorkspaceSwitcher } from "@/components/workspace-switcher";
 import { copySelection, pasteClipboard, type Clipboard } from "@/lib/canvas-history";
 import { acceptAttribute, addPendingUploads, canUpload, formatBytes, type PendingUpload } from "@/lib/upload-client";
 
@@ -878,12 +880,8 @@ export function AgentBuilder() {
             agent<span className="text-primary">creator</span>
           </div>
           <div className="mx-1 h-7 w-px shrink-0 bg-border max-[1000px]:hidden" />
-        <div className="flex items-center gap-2 whitespace-nowrap text-xs font-medium text-muted-foreground max-[1000px]:hidden">
-            <span className="grid size-6 place-items-center rounded-lg bg-primary/10 text-[10px] font-bold text-primary">
-              {user?.email?.slice(0, 1).toUpperCase() ?? "W"}
-            </span>
-            <span>{user ? "My workspace" : "Preview workspace"}</span>
-            <ChevronDown aria-hidden="true" className="size-3.5" />
+        <div className="flex items-center gap-2 max-[1000px]:hidden">
+            <WorkspaceSwitcher signedIn={Boolean(user)} />
           </div>
           {!canWrite && <Badge className="shrink-0" title="Your role can view flows but not change or run them" variant="secondary">View only</Badge>}
         </div>
@@ -981,6 +979,9 @@ export function AgentBuilder() {
           </Button>
           <Button aria-label="Assistants" onClick={() => router.push("/workspace/assistants")} size="icon" title="Assistants" type="button" variant="ghost">
             <Bot aria-hidden="true" />
+          </Button>
+          <Button aria-label="Team" onClick={() => router.push("/workspace/team")} size="icon" title="Team and workspaces" type="button" variant="ghost">
+            <Users aria-hidden="true" />
           </Button>
           <Button aria-label="Executions" onClick={() => router.push(flowId ? `/workspace/executions?flowId=${encodeURIComponent(flowId)}` : "/workspace/executions")} size="icon" title="Executions" type="button" variant="ghost">
             <History aria-hidden="true" />

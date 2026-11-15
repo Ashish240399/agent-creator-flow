@@ -20,6 +20,7 @@ const exempt = new Map([
   ["auth/login/route.ts POST", "signing in"],
   ["auth/logout/route.ts POST", "signing out"],
   ["auth/register/route.ts POST", "creating an account"],
+  ["invites/[token]/route.ts POST", "accepting an invite: checked against the invited email, not a role"],
 ]);
 
 function handlers(source) {
