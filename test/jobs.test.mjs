@@ -29,6 +29,7 @@ test("a failing job retries with backoff and succeeds; another gives up after it
   const now = () => new Date(clock);
   const flaky = await jobs.enqueueJob("test.flaky", "ws", {});
   const failing = await jobs.enqueueJob("test.fail", "ws", {}, { maxAttempts: 2 });
+  clock = Date.now(); // after enqueueing, so both jobs are due even when the machine is slow
   assert.deepEqual(await jobs.runJobs({ now }), { done: 0, retried: 2, failed: 0 });
   assert.equal((await jobs.getJob("ws", flaky.id)).lastError, "not yet");
   clock += 16_000;

@@ -61,9 +61,11 @@ async function collection() {
   return jobs;
 }
 
-export async function enqueueJob(type: string, workspaceId: string, payload: Record<string, unknown>, options: { maxAttempts?: number } = {}): Promise<JobRecord> {
+/** `delayMs` holds the job back, for example to wait until a stopped worker's lease on some work runs out. */
+export async function enqueueJob(type: string, workspaceId: string, payload: Record<string, unknown>, options: { maxAttempts?: number; delayMs?: number } = {}): Promise<JobRecord> {
   const now = new Date();
-  const job: JobRecord = { id: randomUUID(), type, workspaceId, payload, status: "queued", attempts: 0, maxAttempts: Math.max(1, Math.min(10, options.maxAttempts ?? 3)), runAfter: now, createdAt: now, updatedAt: now };
+  const runAfter = new Date(now.getTime() + Math.max(0, options.delayMs ?? 0));
+  const job: JobRecord = { id: randomUUID(), type, workspaceId, payload, status: "queued", attempts: 0, maxAttempts: Math.max(1, Math.min(10, options.maxAttempts ?? 3)), runAfter, createdAt: now, updatedAt: now };
   await (await collection()).insertOne(job);
   return job;
 }

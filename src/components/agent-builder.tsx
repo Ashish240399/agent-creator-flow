@@ -51,6 +51,7 @@ import {
   Users,
   Wrench,
   X,
+  FlaskConical,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
@@ -985,6 +986,9 @@ export function AgentBuilder() {
           </Button>
           <Button aria-label="Assistants" onClick={() => router.push("/workspace/assistants")} size="icon" title="Assistants" type="button" variant="ghost">
             <Bot aria-hidden="true" />
+          </Button>
+          <Button aria-label="Evaluations" onClick={() => router.push("/workspace/evaluations")} size="icon" title="Evaluations: run a flow over a dataset and score it" type="button" variant="ghost">
+            <FlaskConical aria-hidden="true" />
           </Button>
           <Button aria-label="Team" onClick={() => router.push("/workspace/team")} size="icon" title="Team and workspaces" type="button" variant="ghost">
             <Users aria-hidden="true" />

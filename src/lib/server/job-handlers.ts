@@ -4,6 +4,7 @@ import "server-only";
 
 import { markLoaderFailed, markLoaderSyncing, processLoader, PROCESS_LOADER_JOB, refreshDocumentStore, REFRESH_STORE_JOB } from "@/lib/server/document-stores";
 import { AppError } from "@/lib/server/errors";
+import { EVALUATION_JOB, failEvaluationRun, processEvaluationRun } from "@/lib/server/evaluations";
 import { registerJobHandler, runJobs } from "@/lib/server/jobs";
 
 registerJobHandler(PROCESS_LOADER_JOB, async (payload, { job, finalAttempt }) => {
@@ -26,6 +27,17 @@ registerJobHandler(PROCESS_LOADER_JOB, async (payload, { job, finalAttempt }) =>
 registerJobHandler(REFRESH_STORE_JOB, async (payload, { job }) => {
   // Each loader's own failure is recorded on it; the refresh job itself only fails if the store is gone.
   return refreshDocumentStore(job.workspaceId, String(payload.storeId));
+});
+
+registerJobHandler(EVALUATION_JOB, async (payload, { job, finalAttempt }) => {
+  const runId = String(payload.runId);
+  try {
+    return await processEvaluationRun(job.workspaceId, runId);
+  } catch (error) {
+    // Row failures are recorded on the row; only a problem with the run itself reaches here.
+    if (finalAttempt) await failEvaluationRun(job.workspaceId, runId, error instanceof AppError ? error.message : "The run stopped unexpectedly");
+    throw error;
+  }
 });
 
 export { runJobs };

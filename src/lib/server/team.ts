@@ -212,6 +212,7 @@ export async function renameWorkspace(session: Session, name: unknown): Promise<
 export const WORKSPACE_COLLECTIONS = [
   "flows", "chat_messages", "chat_feedback", "executions", "credentials", "workspace_variables", "api_keys",
   "workspace_tools", "custom_templates", "invites", "memberships", "jobs", "sso_connections",
+  "analytics_status", "eval_datasets", "eval_runs", "eval_results",
 ];
 
 /**
