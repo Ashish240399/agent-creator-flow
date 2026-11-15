@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, Plus, Users } from "lucide-react";
+import { Check, ChevronDown, CreditCard, Plus, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ROLE_LABELS, type Role } from "@/lib/agentflow/permissions";
 
@@ -74,6 +74,7 @@ export function WorkspaceSwitcher({ signedIn }: { signedIn: boolean }) {
           ))}
           <div className="my-1 h-px bg-border" />
           <a className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent" href="/workspace/team" role="menuitem"><Users aria-hidden="true" className="size-4" />Team and workspaces</a>
+          <a className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent" href="/workspace/billing" role="menuitem"><CreditCard aria-hidden="true" className="size-4" />Plan and usage</a>
           <a className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent" href="/workspace/team#workspaces-title" role="menuitem"><Plus aria-hidden="true" className="size-4" />New workspace</a>
           {error && <p className="px-2 pb-1 text-xs text-destructive" role="alert">{error}</p>}
         </div>
