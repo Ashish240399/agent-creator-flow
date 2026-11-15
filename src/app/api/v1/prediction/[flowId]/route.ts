@@ -5,7 +5,27 @@ import { predictionRequestSchema, prepareFlowRun, safeErrorMessage, statusFromEr
 export const runtime = "nodejs";
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
-const maxRequestBytes = 1_000_000;
+// Room for uploads: 8 MB of files is about 10.7 MB once base64 encoded.
+const maxRequestBytes = 12_000_000;
+
+/** Reads the body, stopping as soon as it is larger than the limit, even without a Content-Length. */
+async function readLimitedText(request: Request, limit: number): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 type RouteContext = { params: Promise<{ flowId: string }> };
 
@@ -59,8 +79,8 @@ export async function POST(request: Request, { params }: RouteContext) {
     const { flowId } = await params;
     const declaredLength = Number(request.headers.get("content-length") || 0);
     if (declaredLength > maxRequestBytes) return errorJson(413, "Request body is too large");
-    const rawBody = await request.text();
-    if (new TextEncoder().encode(rawBody).byteLength > maxRequestBytes) return errorJson(413, "Request body is too large");
+    const rawBody = await readLimitedText(request, maxRequestBytes);
+    if (rawBody === null) return errorJson(413, "Request body is too large");
     let body: unknown;
     try {
       body = JSON.parse(rawBody);

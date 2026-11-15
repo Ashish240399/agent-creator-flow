@@ -1,3 +1,4 @@
+import { uploadCapabilities } from "@/lib/agentflow/uploads";
 import { errorResponse } from "@/lib/server/errors";
 import { authorizeFlowRequest, FlowAccessError, preflightResponse, withHeaders } from "@/lib/server/flow-access";
 
@@ -31,6 +32,7 @@ export async function GET(request: Request, { params }: Context) {
       launcherIconUrl: chatbot.launcherIconUrl,
       starterPrompts,
       chatFeedback,
+      uploads: uploadCapabilities(access.flow.flowData, access.config.fileUpload),
     }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof FlowAccessError) return withHeaders(errorResponse(error), error.headers);

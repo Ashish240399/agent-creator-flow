@@ -13,6 +13,7 @@ import {
   SystemMessage,
   ToolMessage,
   type BaseMessage,
+  type MessageContent,
   type StoredMessage,
 } from "@langchain/core/messages";
 import { HTTP_CREDENTIAL_PROVIDERS, modelProviderOf } from "@/lib/agentflow/credential-types";
@@ -35,6 +36,7 @@ import {
   usesLegacyConditionHandles,
 } from "@/lib/agentflow/nodes";
 import { FlowDefinitionSchema, type FlowDefinition, type FlowEdge, type FlowNode } from "@/lib/agentflow/types";
+import type { ChatImage } from "@/lib/agentflow/uploads";
 import { AppError } from "@/lib/server/errors";
 
 export type ChatHistoryItem = { role: "user" | "assistant"; content: string };
@@ -138,6 +140,8 @@ export type RunAgentflowOptions = {
   history: ChatHistoryItem[];
   /** Initial state additions from overrideConfig.startState, applied to declared keys only. */
   startState?: Record<string, string>;
+  /** Images sent with this message. Agent and LLM nodes with "Accept image uploads" on see them. */
+  images?: ChatImage[];
   /** Workspace variables resolved by the server before execution. */
   vars?: Record<string, string>;
   /** Workspace credentials resolved by the server; secrets stay out of flow data and events. */
@@ -191,6 +195,7 @@ type RunContext = {
   sessionId: string;
   question: string;
   history: ChatHistoryItem[];
+  images: ChatImage[];
   state: Record<string, string>;
   vars: Record<string, string>;
   credentials: Record<string, EngineCredential>;
@@ -321,6 +326,15 @@ function topKOf(config: Record<string, unknown>, fallback = 5): number {
   return typeof config.topK === "number" && Number.isInteger(config.topK) ? Math.min(10, Math.max(1, config.topK)) : fallback;
 }
 
+/** The current message: text, plus the uploaded images when this node accepts them. */
+function userContent(config: Record<string, unknown>, images: ChatImage[], input: string): MessageContent {
+  if (config.allowImageUploads !== true || !images.length) return input;
+  if (modelProviderOf(config) === "googleGenAI" && images.some((image) => !image.url.startsWith("data:"))) {
+    throw new AppError("Google models need images uploaded as files, not links", 400);
+  }
+  return [{ type: "text", text: input }, ...images.map((image) => ({ type: "image_url", image_url: { url: image.url } }))];
+}
+
 async function callModel(
   node: FlowNode,
   ctx: RunContext,
@@ -354,7 +368,7 @@ async function callModel(
   const messages: BaseMessage[] = [
     new SystemMessage(systemPrompt),
     ...history.map((message) => (message.role === "assistant" ? new AIMessage(message.content) : new HumanMessage(message.content))),
-    new HumanMessage(input),
+    new HumanMessage({ content: userContent(config, ctx.images ?? [], input) }),
   ];
 
   // Structured JSON output (LLM node).
@@ -633,6 +647,7 @@ export async function runAgentflow(options: RunAgentflowOptions): Promise<RunRes
     sessionId: options.sessionId,
     question: options.question,
     history: startConfig.ephemeralMemory === true ? [] : options.history,
+    images: options.images ?? [],
     state,
     vars: options.vars ?? {},
     credentials: options.credentials ?? {},

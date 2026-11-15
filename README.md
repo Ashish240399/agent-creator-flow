@@ -52,6 +52,8 @@ The **Use in your app** tab gives cURL, JavaScript, Python, TypeScript SDK, widg
 
 Use `AgentStudio.init({ flowId, mode: "full", target: "#chat", theme: { primaryColor: "#4f46e5" } })` for a full-page chat. Titles, colours, welcome text and starter prompts come from Configuration → Chat. A public flow without a key also gets a page at `/chatbot/{flowId}`.
 
+**Chat uploads.** Switch on **Accept image uploads** on an Agent or LLM node (with a model that reads images) and people can attach PNG, JPEG, GIF or WebP images; turn on Configuration → Chat → **File upload** and they can attach documents (PDF, DOCX, TXT, MD, CSV, JSON, JSONL, HTML), whose text is added to the message. Up to 4 images and 5 files, 4 MB each and 8 MB in all. Through the API send `"uploads": [{ "type": "file" | "url" | "file:full", "name", "mime", "data" }]`, where `data` is a base64 data URL (or an https link for `url`); the SDKs have `fileUpload`/`imageUrl` and `file_upload`/`image_url`. Only names and sizes are stored, never the files.
+
 **Human in the loop.** A Human Input node, or an Agent tool marked **Ask first**, pauses the run. The response has `action`; send `{ "chatId": "<same chatId>", "humanInput": { "type": "proceed" } }` (or `"reject"`, with optional `"feedback"`) to continue it, even after a restart. `PUT /api/v1/chatmessage/abort/{flowId}/{chatId}` stops a run.
 
 **TypeScript SDK.** `packages/sdk` has `AgentCreatorClient` with `createPrediction()` (a promise, or an async iterator with `streaming: true`). See [packages/sdk/README.md](packages/sdk/README.md).

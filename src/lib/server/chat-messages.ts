@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { AgentflowEvent, ChatHistoryItem, PendingAction } from "@/lib/agentflow/engine";
 import { MESSAGE_SCAN_LIMIT, paginate, summarizeConversations, type ConversationFeedback, type ConversationFilters } from "@/lib/agentflow/conversations";
+import type { UploadSummary } from "@/lib/agentflow/uploads";
 import { getDatabase } from "@/lib/server/mongo";
 
 export type ChatMessageRecord = {
@@ -18,6 +19,10 @@ export type ChatMessageRecord = {
   agentFlowExecutedData?: AgentflowEvent[];
   /** Set on an answer that paused for human input. */
   action?: PendingAction;
+  /** Names, types and sizes of what the person attached; the files themselves are not kept. */
+  fileUploads?: UploadSummary[];
+  /** Text read from attached documents, kept so later turns can still refer to it. */
+  attachmentText?: string;
   createdDate: Date;
 };
 
@@ -44,14 +49,21 @@ export async function addChatMessage(input: Omit<ChatMessageRecord, "id" | "crea
 /** Loads the stored conversation for a memory session, oldest first. */
 export async function loadSessionHistory(workspaceId: string, chatflowid: string, sessionId: string): Promise<ChatHistoryItem[]> {
   const latest = await (await messageCollection())
-    .find({ workspaceId, chatflowid, sessionId }, { projection: { role: 1, content: 1, createdDate: 1 } })
+    .find({ workspaceId, chatflowid, sessionId }, { projection: { role: 1, content: 1, attachmentText: 1, fileUploads: 1, createdDate: 1 } })
     .sort({ createdDate: -1 })
     .limit(HISTORY_LIMIT)
     .toArray();
   return latest.reverse().map((message) => ({
     role: message.role === "apiMessage" ? "assistant" : "user",
-    content: message.content,
+    content: historyContent(message),
   }));
+}
+
+/** What memory sees for a stored message: documents' text, and a note of images it can no longer see. */
+function historyContent(message: Pick<ChatMessageRecord, "content" | "attachmentText" | "fileUploads">): string {
+  const images = (message.fileUploads ?? []).filter((item) => item.type !== "file:full").map((item) => item.name);
+  const note = images.length ? `\n\n[Attached ${images.length === 1 ? "image" : "images"}: ${images.join(", ")}]` : "";
+  return message.content + (message.attachmentText ?? "") + note;
 }
 
 // ---- View Messages (S06) ----
@@ -96,7 +108,7 @@ export async function listConversations(workspaceId: string, chatflowid: string,
 /** One conversation, oldest first, with each answer's rating and comment. */
 export async function getConversation(workspaceId: string, chatflowid: string, chatId: string) {
   const messages = await (await messageCollection())
-    .find({ workspaceId, chatflowid, chatId }, { projection: { _id: 0, id: 1, role: 1, content: 1, chatType: 1, sessionId: 1, executionId: 1, createdDate: 1 } })
+    .find({ workspaceId, chatflowid, chatId }, { projection: { _id: 0, id: 1, role: 1, content: 1, chatType: 1, sessionId: 1, executionId: 1, fileUploads: 1, createdDate: 1 } })
     .sort({ createdDate: 1 })
     .limit(1000)
     .toArray();
@@ -121,7 +133,7 @@ export async function deleteConversations(workspaceId: string, chatflowid: strin
 /** Every conversation of a flow for download, grouped by chat, oldest message first. */
 export async function exportConversations(workspaceId: string, chatflowid: string) {
   const messages = await (await messageCollection())
-    .find({ workspaceId, chatflowid }, { projection: { _id: 0, id: 1, role: 1, content: 1, chatId: 1, sessionId: 1, chatType: 1, executionId: 1, createdDate: 1 } })
+    .find({ workspaceId, chatflowid }, { projection: { _id: 0, id: 1, role: 1, content: 1, chatId: 1, sessionId: 1, chatType: 1, executionId: 1, fileUploads: 1, createdDate: 1 } })
     .sort({ createdDate: 1 })
     .limit(MESSAGE_EXPORT_LIMIT)
     .toArray();
@@ -137,6 +149,7 @@ export async function exportConversations(workspaceId: string, chatflowid: strin
       content: message.content,
       createdDate: new Date(message.createdDate).toISOString(),
       ...(message.executionId ? { executionId: message.executionId } : {}),
+      ...(message.fileUploads?.length ? { fileUploads: message.fileUploads } : {}),
       ...(rating ? { feedback: { rating: rating.rating, ...(rating.content ? { content: rating.content } : {}) } } : {}),
     });
   }

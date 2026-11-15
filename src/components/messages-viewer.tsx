@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Download, ExternalLink, LoaderCircle, MessagesSquare, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
+import { ArrowLeft, Download, ExternalLink, FileText, ImageIcon, LoaderCircle, MessagesSquare, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
@@ -24,6 +24,8 @@ type Listing = { flow: { id: string; name: string; kind: string }; conversations
 type Message = {
   id: string; role: "userMessage" | "apiMessage"; content: string; chatType: ChatType; executionId?: string; createdDate: string;
   feedback?: { rating: Rating; content?: string };
+  /** What the person attached; only names and sizes are kept. */
+  fileUploads?: { type: "file" | "url" | "file:full"; name: string; mime: string; size: number }[];
 };
 type Filters = { chatType: "" | ChatType; feedback: "" | Rating; from: string; to: string };
 
@@ -301,6 +303,13 @@ function TranscriptMessage({ message }: { message: Message }) {
       <span>{user ? "Person" : "Agent"}</span>
       <time dateTime={message.createdDate}>{format(message.createdDate, clock)}</time>
     </div>
+    {message.fileUploads && message.fileUploads.length > 0 && <ul aria-label="Attached" className="flex flex-wrap justify-end gap-1.5">
+      {message.fileUploads.map((item, index) => <li className="inline-flex items-center gap-1.5 rounded-lg border bg-card px-2 py-1 text-xs" key={`${item.name}-${index}`}>
+        {item.type === "file:full" ? <FileText aria-hidden="true" className="size-3.5 text-muted-foreground" /> : <ImageIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />}
+        <span className="max-w-48 truncate" title={item.name}>{item.name}</span>
+        {item.size > 0 && <span className="text-muted-foreground">{item.size < 1024 * 1024 ? `${Math.max(1, Math.round(item.size / 1024))} KB` : `${(item.size / 1024 / 1024).toFixed(1)} MB`}</span>}
+      </li>)}
+    </ul>}
     <div className={cn("min-w-0 rounded-xl border px-3 py-2 text-sm leading-relaxed wrap-break-word", user ? "rounded-tr-sm border-primary bg-primary text-primary-foreground whitespace-pre-wrap" : "rounded-tl-sm bg-muted/50")}>
       {user ? message.content : <Markdown text={message.content} />}
     </div>

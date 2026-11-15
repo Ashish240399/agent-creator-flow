@@ -24,6 +24,10 @@ if result.get("action"):
         human_input={"type": "proceed", "feedback": "Looks good", "actionId": result["action"]["id"]},
     )
 
+# Attach an image (the Agent or LLM node needs "Accept image uploads") or a document (the flow needs File upload)
+from agent_creator import file_upload, image_url
+client.create_prediction(flow_id="FLOW_ID", question="What does this invoice say?", uploads=[file_upload("invoice.pdf"), file_upload("photo.jpg")])
+
 client.abort("FLOW_ID", "CHAT_ID")
 client.send_feedback(flow_id="FLOW_ID", chat_id="CHAT_ID", message_id="MESSAGE_ID", rating="THUMBS_UP")
 ```

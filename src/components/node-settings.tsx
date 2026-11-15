@@ -471,6 +471,14 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
           <Field hint="Each round is one model call that may run tools." id="agent-max-iterations" label="Maximum tool rounds"><Input id="agent-max-iterations" max={12} min={1} onChange={(event) => onConfigChange("maxIterations", Number(event.target.value))} type="number" value={number("maxIterations", 6)} /></Field>
         </>}
 
+        <SectionTitle>UPLOADS</SectionTitle>
+        <div className="flex items-center justify-between gap-3 px-4 pb-4">
+          <div className="grid gap-1">
+            <Label htmlFor="node-image-uploads">Accept image uploads</Label>
+            <span className="text-[11px] text-muted-foreground">People can attach images in chat, and this step sees them. Pick a model that reads images.</span>
+          </div>
+          <Switch checked={config.allowImageUploads === true} id="node-image-uploads" onCheckedChange={(checked) => onConfigChange("allowImageUploads", checked)} />
+        </div>
         <SectionTitle>MEMORY</SectionTitle>
         <div className="flex items-center justify-between gap-3 px-4 pb-4">
           <div className="grid gap-1">

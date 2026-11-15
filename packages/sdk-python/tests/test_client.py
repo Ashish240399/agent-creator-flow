@@ -5,7 +5,11 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from agent_creator import AgentCreatorClient, AgentCreatorError, collect_text, parse_event_stream
+import base64
+import os
+import tempfile
+
+from agent_creator import AgentCreatorClient, AgentCreatorError, collect_text, file_upload, image_url, parse_event_stream
 
 SEEN = []
 
@@ -99,6 +103,23 @@ class ClientTest(unittest.TestCase):
         self.client.create_prediction(flow_id="f", chat_id="chat-1", human_input={"type": "proceed", "feedback": "ok", "actionId": "act-1"})
         self.assertEqual(SEEN[0]["body"]["humanInput"], {"type": "proceed", "feedback": "ok", "actionId": "act-1"})
         self.assertNotIn("question", SEEN[0]["body"])
+
+    def test_uploads_send_images_and_documents(self):
+        folder = tempfile.mkdtemp()
+        image_path = os.path.join(folder, "dot.png")
+        doc_path = os.path.join(folder, "notes.txt")
+        with open(image_path, "wb") as handle:
+            handle.write(b"\x89PNG\r\n\x1a\nrest")
+        with open(doc_path, "w", encoding="utf-8") as handle:
+            handle.write("hello")
+        uploads = [file_upload(image_path), file_upload(doc_path), image_url("https://example.com/cat.jpg", "cat")]
+        self.client.create_prediction(flow_id="f", question="What is this?", uploads=uploads)
+        sent = SEEN[0]["body"]["uploads"]
+        self.assertEqual([item["type"] for item in sent], ["file", "file:full", "url"])
+        self.assertEqual(sent[0]["mime"], "image/png")
+        self.assertTrue(sent[1]["data"].startswith("data:text/plain;base64,"))
+        self.assertEqual(base64.b64decode(sent[1]["data"].split(",", 1)[1]), b"hello")
+        self.assertEqual(sent[2]["data"], "https://example.com/cat.jpg")
 
     def test_bad_requests_are_refused_before_sending(self):
         with self.assertRaises(ValueError):

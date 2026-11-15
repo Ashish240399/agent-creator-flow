@@ -31,6 +31,8 @@ import {
   LayoutTemplate,
   LoaderCircle,
   MessageSquareText,
+  FileText,
+  Paperclip,
   SlidersHorizontal,
   BookmarkPlus,
   ThumbsDown,
@@ -74,6 +76,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { collectFlowIssues, keyValueList, nodeConfig, type FlowIssue } from "@/lib/agentflow/nodes";
 import type { FlowDefinition } from "@/lib/agentflow/types";
+import { uploadCapabilities } from "@/lib/agentflow/uploads";
+import { acceptAttribute, addPendingUploads, canUpload, formatBytes, type PendingUpload } from "@/lib/upload-client";
 
 type FlowSummary = { id: string; name: string; updatedAt?: string };
 type CredentialSummary = { id: string; name: string; provider: string };
@@ -94,6 +98,8 @@ type ChatMessage = {
   /** Set when the run paused for human input; cleared once answered. */
   action?: PendingAction;
   answered?: string;
+  /** What the person attached to this message, shown in the bubble. */
+  attachments?: { name: string; preview?: string }[];
 };
 type AuthenticatedUser = { email: string };
 
@@ -321,6 +327,9 @@ export function AgentBuilder() {
   const [workspaceError, setWorkspaceError] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
+  const [uploadError, setUploadError] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [chatBusy, setChatBusy] = useState(false);
   // Made in the browser after mount: a random ID created during render would differ between the
   // server HTML and the client, a hydration mismatch that makes React re-render the whole builder.
@@ -341,6 +350,10 @@ export function AgentBuilder() {
 
   const issues = useMemo<FlowIssue[]>(() => collectFlowIssues(flowDataFor(nodes, edges, viewport), { requireCredentials: Boolean(user) && !serverModelKeys }), [nodes, edges, viewport, user, serverModelKeys]);
   const blockingIssues = issues.filter((issue) => issue.severity === "error");
+  const capabilities = useMemo(
+    () => uploadCapabilities(flowDataFor(nodes, edges, viewport), flowConfig.fileUpload ?? DEFAULT_FLOW_CONFIG.fileUpload),
+    [nodes, edges, viewport, flowConfig.fileUpload],
+  );
   const issueNodeIds = useMemo(() => new Set(issues.filter((issue) => issue.severity === "error").map((issue) => issue.nodeId)), [issues]);
   const displayNodes = useMemo(
     () => (checklistOpen ? nodes.map((node) => (issueNodeIds.has(node.id) ? { ...node, data: { ...node.data, hasIssue: true } } : node)) : nodes),
@@ -374,6 +387,8 @@ export function AgentBuilder() {
   const resetChat = useCallback(() => {
     abortRef.current?.abort();
     setMessages([]);
+    setPendingUploads([]);
+    setUploadError("");
     setChatId(crypto.randomUUID());
     setNodes((current) => current.map((node) => (node.data.status ? { ...node, data: { ...node.data, status: undefined } } : node)));
   }, []);
@@ -606,8 +621,8 @@ export function AgentBuilder() {
   };
 
   /** Streams one prediction into a new assistant message. `body` is the prediction request without streaming. */
-  const streamAnswer = async (savedFlowId: string, body: Record<string, unknown>, userText: string) => {
-    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", text: userText };
+  const streamAnswer = async (savedFlowId: string, body: Record<string, unknown>, userText: string, attachments?: ChatMessage["attachments"]) => {
+    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", text: userText, ...(attachments?.length ? { attachments } : {}) };
     const assistantId = crypto.randomUUID();
     setMessages((current) => [...current, userMessage, { id: assistantId, role: "assistant", text: "", steps: [] }]);
     setWorkspaceError("");
@@ -683,7 +698,23 @@ export function AgentBuilder() {
       return;
     }
     setDraft("");
-    await streamAnswer(savedFlowId, { question }, question);
+    // Uploads the flow no longer accepts (a switch was turned off since) are dropped rather than refused.
+    const uploads = pendingUploads.filter((item) => (item.upload.type === "file:full" ? capabilities.files.enabled : capabilities.images.enabled));
+    setPendingUploads([]);
+    setUploadError("");
+    await streamAnswer(
+      savedFlowId,
+      { question, ...(uploads.length ? { uploads: uploads.map((item) => item.upload) } : {}) },
+      question,
+      uploads.map((item) => ({ name: item.upload.name, preview: item.preview })),
+    );
+  };
+
+  const attachFiles = async (files: File[]) => {
+    if (!files.length) return;
+    const result = await addPendingUploads(files, pendingUploads, capabilities);
+    setPendingUploads(result.pending);
+    setUploadError(result.error);
   };
 
   /** Answers a paused run. The run continues from its checkpoint with the flow as it was when it paused. */
@@ -1143,6 +1174,18 @@ export function AgentBuilder() {
                         {message.role === "assistant" && message.steps && message.steps.length > 0 && (
                           <RunSteps executionId={message.executionId} steps={message.steps} />
                         )}
+                        {message.attachments && message.attachments.length > 0 && (
+                          <ul aria-label="Attached" className="flex flex-wrap justify-end gap-1.5">
+                            {message.attachments.map((item, index) => (
+                              <li className="flex items-center gap-1.5 rounded-lg border bg-card px-1.5 py-1 text-[11px]" key={`${item.name}-${index}`}>
+                                {item.preview
+                                  // eslint-disable-next-line @next/next/no-img-element -- a local data URL preview
+                                  ? <img alt={item.name} className="max-h-24 max-w-32 rounded object-cover" src={item.preview} />
+                                  : <><FileText aria-hidden="true" className="size-4 text-muted-foreground" /><span className="max-w-36 truncate">{item.name}</span></>}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                         <div className={cn(
                           "min-w-0 wrap-break-word rounded-xl border px-3 py-2 text-xs leading-relaxed",
                           (message.role === "user" || message.outcome) && "whitespace-pre-wrap",
@@ -1173,7 +1216,34 @@ export function AgentBuilder() {
                 )}
                 <div ref={chatEndRef} />
               </div>
-              <form className="mx-3 mb-2 rounded-xl border bg-card p-3 shadow-sm focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/15" onSubmit={sendChat}>
+              <form
+                className="mx-3 mb-2 rounded-xl border bg-card p-3 shadow-sm focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/15"
+                onDragOver={(event) => { if (canUpload(capabilities) && event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+                onDrop={(event) => {
+                  if (!canUpload(capabilities) || !event.dataTransfer.files.length) return;
+                  event.preventDefault();
+                  void attachFiles(Array.from(event.dataTransfer.files));
+                }}
+                onSubmit={sendChat}
+              >
+                {pendingUploads.length > 0 && (
+                  <ul aria-label="Attachments" className="mb-2 flex flex-wrap gap-1.5">
+                    {pendingUploads.map((item) => (
+                      <li className="flex max-w-full items-center gap-1.5 rounded-lg border bg-muted/40 py-1 pr-1 pl-1.5 text-[11px]" key={item.id}>
+                        {item.preview
+                          // eslint-disable-next-line @next/next/no-img-element -- a local data URL preview
+                          ? <img alt="" className="size-6 rounded object-cover" src={item.preview} />
+                          : <FileText aria-hidden="true" className="size-4 text-muted-foreground" />}
+                        <span className="max-w-36 truncate" title={item.upload.name}>{item.upload.name}</span>
+                        <span className="text-muted-foreground">{formatBytes(item.size)}</span>
+                        <Button aria-label={`Remove ${item.upload.name}`} onClick={() => setPendingUploads((current) => current.filter((other) => other.id !== item.id))} size="icon-xs" type="button" variant="ghost">
+                          <X aria-hidden="true" />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {uploadError && <p className="mb-2 text-[11px] text-destructive" role="alert">{uploadError}</p>}
                 <Textarea
                   aria-label="Message your agent"
                   className="min-h-12 resize-none border-0 bg-transparent px-0 py-1 text-sm shadow-none focus-visible:border-transparent focus-visible:ring-0"
@@ -1185,8 +1255,38 @@ export function AgentBuilder() {
                   value={draft}
                 />
                 <div className="mt-2 flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-muted-foreground">
-                    <kbd className="rounded border bg-muted px-1 py-0.5 font-mono">Enter</kbd> to send · <kbd className="rounded border bg-muted px-1 py-0.5 font-mono">Shift + Enter</kbd> for a new line
+                  {canUpload(capabilities) && (
+                    <>
+                      <input
+                        accept={acceptAttribute(capabilities)}
+                        aria-hidden="true"
+                        className="hidden"
+                        multiple
+                        onChange={(event) => {
+                          const files = Array.from(event.target.files ?? []);
+                          event.target.value = "";
+                          void attachFiles(files);
+                        }}
+                        ref={fileInputRef}
+                        tabIndex={-1}
+                        type="file"
+                      />
+                      <Button
+                        aria-label={capabilities.images.enabled && capabilities.files.enabled ? "Attach images or files" : capabilities.images.enabled ? "Attach images" : "Attach files"}
+                        className="text-muted-foreground"
+                        disabled={chatBusy}
+                        onClick={() => fileInputRef.current?.click()}
+                        size="icon-sm"
+                        title={capabilities.images.enabled && capabilities.files.enabled ? "Attach images or files" : capabilities.images.enabled ? "Attach images" : "Attach files"}
+                        type="button"
+                        variant="ghost"
+                      >
+                        <Paperclip aria-hidden="true" />
+                      </Button>
+                    </>
+                  )}
+                  <span className="mr-auto text-[10px] text-muted-foreground">
+                    <kbd className="rounded border bg-muted px-1 py-0.5 font-mono">Enter</kbd> to send · <kbd className="rounded border bg-muted px-1 py-0.5 font-mono">Shift + Enter</kbd> {canUpload(capabilities) ? "new line" : "for a new line"}
                   </span>
                   {chatBusy ? (
                     <Button aria-label="Stop generating" onClick={stopChat} size="icon" title="Stop generating" type="button" variant="outline">

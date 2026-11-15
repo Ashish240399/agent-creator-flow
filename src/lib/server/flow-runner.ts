@@ -8,8 +8,9 @@ import { z } from "zod";
 import { applyOverrides } from "@/lib/agentflow/flow-config";
 import { runAgentflow, type AgentflowEvent, type ChatHistoryItem, type HumanInput, type NodeStatus, type PendingAction, type ResumeCheckpoint } from "@/lib/agentflow/engine";
 import type { FlowDefinition } from "@/lib/agentflow/types";
+import { attachmentText, checkUploads, questionWithoutAttachments, uploadCapabilities, uploadsSchema, UploadError, type ChatImage, type UploadSummary } from "@/lib/agentflow/uploads";
 import { addChatMessage, loadSessionHistory } from "@/lib/server/chat-messages";
-import { retrieveStoreChunks } from "@/lib/server/document-stores";
+import { extractFileText, retrieveStoreChunks } from "@/lib/server/document-stores";
 import { AppError } from "@/lib/server/errors";
 import { checkpointExecution, claimWaitingExecution, finishExecution, isAbortRequested, pauseExecution, startExecution } from "@/lib/server/executions";
 import type { FlowAccess } from "@/lib/server/flow-access";
@@ -48,8 +49,11 @@ export const predictionRequestSchema = z.object({
     .optional(),
   /** Answers a run that paused for human input. Needs the chatId of that run. */
   humanInput: humanInputSchema.optional(),
+  /** Images for vision models and documents read into the prompt. See src/lib/agentflow/uploads.ts. */
+  uploads: uploadsSchema.optional(),
 }).superRefine((value, context) => {
   if (value.humanInput && !value.chatId) context.addIssue({ code: "custom", path: ["chatId"], message: "Send the chatId of the paused run with humanInput" });
+  if (value.humanInput && value.uploads?.length) context.addIssue({ code: "custom", path: ["uploads"], message: "Uploads can't be sent with humanInput" });
   if (!value.humanInput && !value.question) context.addIssue({ code: "custom", path: ["question"], message: "Send a question" });
 });
 
@@ -100,6 +104,31 @@ function normalizeHistory(history: NonNullable<PredictionRequest["history"]>): C
   return history.map((item) => ({ role: item.role === "assistant" || item.role === "apiMessage" ? "assistant" : "user", content: item.content }));
 }
 
+type ReadUploads = { images: ChatImage[]; text: string; summaries: UploadSummary[] };
+
+/** Checks uploads against what the flow accepts and reads the documents' text. */
+async function readUploads(input: PredictionRequest, flowData: FlowDefinition, access: FlowAccess): Promise<ReadUploads> {
+  if (!input.uploads?.length) return { images: [], text: "", summaries: [] };
+  const capabilities = uploadCapabilities(flowData, access.config.fileUpload);
+  try {
+    const checked = checkUploads(input.uploads, capabilities);
+    const files = [];
+    for (const file of checked.files) {
+      let text: string;
+      try {
+        text = await extractFileText(Buffer.from(file.base64, "base64"), file.name, file.mime);
+      } catch (error) {
+        throw new UploadError(`${file.name}: ${error instanceof AppError ? error.message : "the file could not be read"}`);
+      }
+      files.push({ name: file.name, text });
+    }
+    return { images: checked.images, text: attachmentText(files), summaries: checked.summaries };
+  } catch (error) {
+    if (error instanceof UploadError) throw new AppError(error.message, 400);
+    throw error;
+  }
+}
+
 function answerLabel(action: PendingAction | undefined, input: HumanInput): string {
   const button = action?.buttons.find((item) => item.type === input.type)?.label ?? (input.type === "proceed" ? "Proceed" : "Reject");
   return input.feedback ? `${button}: ${input.feedback}` : button;
@@ -124,6 +153,7 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
   let executionId: string;
   let resume: ResumeCheckpoint | undefined;
   let userContent: string;
+  let uploads: ReadUploads = { images: [], text: "", summaries: [] };
 
   if (input.humanInput) {
     // Continue a paused run with the flow exactly as it ran, even if it was edited since.
@@ -141,16 +171,18 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
     // The owner's own session may override anything; outside callers only what the owner allowed.
     const overrides = applyOverrides(flow.flowData, input.overrideConfig, access.config, access.internal);
     flowData = overrides.flowData;
-    question = input.question!;
+    uploads = await readUploads(input, flowData, access);
+    userContent = input.question!;
+    // Steps read documents' text as part of the question, also after a pause.
+    question = userContent + uploads.text;
     varOverrides = overrides.vars;
     startState = overrides.startState;
     chatId = input.chatId || randomUUID();
     sessionId = input.overrideConfig?.sessionId || chatId;
     // Callers that manage memory themselves send history; otherwise use the stored session.
     history = input.history?.length ? normalizeHistory(input.history) : await loadSessionHistory(workspaceId, flowId, sessionId);
-    const execution = await startExecution({ workspaceId, agentflowId: flowId, sessionId, chatId, question, chatType });
+    const execution = await startExecution({ workspaceId, agentflowId: flowId, sessionId, chatId, question: userContent, chatType });
     executionId = execution.id;
-    userContent = question;
   }
 
   const base = { workspaceId, chatflowid: flowId, chatId, sessionId, chatType };
@@ -170,7 +202,14 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
       const vars = { ...resources.vars };
       for (const [name, value] of Object.entries(varOverrides)) if (Object.hasOwn(resources.vars, name)) vars[name] = value;
 
-      await addChatMessage({ ...base, role: "userMessage", content: userContent, executionId });
+      await addChatMessage({
+        ...base,
+        role: "userMessage",
+        content: userContent,
+        executionId,
+        ...(uploads.summaries.length ? { fileUploads: uploads.summaries } : {}),
+        ...(uploads.text ? { attachmentText: uploads.text } : {}),
+      });
 
       const runCode = async (code: string, globals: Record<string, unknown>) => (await runSandboxedCode(code, globals)).output;
 
@@ -206,6 +245,7 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
         sessionId,
         history,
         startState,
+        images: uploads.images,
         credentials: resources.credentials,
         vars,
         toolActions: resources.toolActions,
@@ -234,7 +274,7 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
       });
       return {
         text: result.text,
-        question,
+        question: questionWithoutAttachments(question),
         chatId,
         chatMessageId: answer.id,
         sessionId,

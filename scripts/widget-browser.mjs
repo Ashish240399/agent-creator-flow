@@ -4,7 +4,7 @@
 // stand-in for the widget's API with real cross-origin requests. Checks: settings load, a streamed
 // answer pauses for approval, Send with a note resumes it with the right action, sources and thumbs,
 // reload keeps the conversation, "new conversation" clears it, Escape closes the popup, full mode,
-// phone width, dark mode, and the refusal message for a page the flow does not allow.
+// phone width, dark mode, image and file uploads, and the refusal message for a page the flow does not allow.
 //
 //   npm run test:widget            headless
 //   E2E_HEADLESS=0 npm run test:widget
@@ -25,6 +25,7 @@ const widget = readFileSync(new URL("../public/agentstudio.js", import.meta.url)
 const requests = [];
 let allowPage = true;
 let iconUrl = "";
+let uploadsConfig;
 
 const sse = (res, frames) => {
   res.writeHead(200, { "Content-Type": "text/event-stream", "Access-Control-Allow-Origin": PAGE });
@@ -44,7 +45,7 @@ const api = createServer(async (req, res) => {
 
   if (req.url === `/api/v1/public-chatbotConfig/${FLOW}`) {
     if (!allowPage) return json(403, { message: "This site is not allowed to use this chat." });
-    return json(200, { title: "Support", welcomeMessage: "Hi! Ask me anything.", placeholder: "Ask about your order", starterPrompts: ["Where is my order?"], chatFeedback: true, primaryColor: "#0f766e", footerText: "Acme help centre", footerLink: "https://acme.example/help", showPoweredBy: true, launcherIconUrl: iconUrl });
+    return json(200, { title: "Support", welcomeMessage: "Hi! Ask me anything.", placeholder: "Ask about your order", starterPrompts: ["Where is my order?"], chatFeedback: true, primaryColor: "#0f766e", footerText: "Acme help centre", footerLink: "https://acme.example/help", showPoweredBy: true, launcherIconUrl: iconUrl, uploads: uploadsConfig });
   }
   if (req.url === `/api/v1/prediction/${FLOW}`) {
     if (body.humanInput) {
@@ -178,6 +179,47 @@ await check("the footer shows your linked text and Powered by; a custom launcher
   await page.getByRole("button", { name: "Close chat" }).first().click();
   await launcher.locator("img").waitFor();
   iconUrl = "";
+});
+
+await check("uploads: the attach button follows the flow, refuses other types, and sends images and files", async (page) => {
+  await open(page);
+  assert.equal(await page.getByRole("button", { name: /^Attach/ }).count(), 0, "no attach button when the flow takes no uploads");
+  uploadsConfig = {
+    images: { enabled: true, maxFiles: 4, maxBytes: 4194304, mimeTypes: ["image/png"] },
+    files: { enabled: true, maxFiles: 5, maxBytes: 4194304, extensions: ["txt", "pdf"] },
+  };
+  await open(page);
+  await page.getByRole("button", { name: "Attach images or files" }).waitFor();
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==", "base64");
+  const input = page.locator("input[type=file]");
+  await input.setInputFiles([
+    { name: "dot.png", mimeType: "image/png", buffer: png },
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") },
+    { name: "tool.exe", mimeType: "application/octet-stream", buffer: Buffer.from("MZ") },
+  ]);
+  const chips = page.getByRole("list", { name: "Attachments" });
+  await chips.getByText("notes.txt").waitFor();
+  await page.getByText("tool.exe: this type of file can't be attached here").waitFor();
+  assert.equal(await chips.getByRole("listitem").count(), 2);
+  await chips.getByRole("button", { name: "Remove notes.txt" }).click();
+  await input.setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") }]);
+  await chips.getByText("notes.txt").waitFor();
+  await page.getByRole("textbox", { name: "Message" }).fill("What is in these?");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await page.getByText("Sources: orders.pdf").waitFor();
+  const sent = requests.filter((request) => request.path === `/api/v1/prediction/${FLOW}`).at(-1).body;
+  assert.deepEqual(sent.uploads.map((item) => [item.type, item.name, item.data.slice(0, 22)]), [
+    ["file", "dot.png", "data:image/png;base64,"],
+    ["file:full", "notes.txt", "data:text/plain;base64"],
+  ]);
+  assert.equal(await chips.isHidden(), true, "the chips clear once sent");
+  await page.getByRole("img", { name: "dot.png" }).waitFor();
+  // After a reload the conversation keeps the names; image previews are not stored.
+  await page.reload();
+  await page.getByRole("button", { name: "Open chat" }).click();
+  await page.getByText("What is in these?").waitFor();
+  await page.getByText("dot.png").waitFor();
+  uploadsConfig = undefined;
 });
 
 await check("a page the flow does not allow sees the refusal message", async (page) => {

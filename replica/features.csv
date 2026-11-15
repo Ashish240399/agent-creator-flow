@@ -33,8 +33,8 @@ Source and used-tool chips in chat,chat,must,yes,yes,
 Feedback thumbs,chat,must,yes,yes,
 Starter prompts,chat,must,yes,yes,
 Follow-up prompts after each answer,chat,should,yes,no,
-Image upload to vision models,chat,should,yes,no,
-File upload into the prompt (full mode),chat,should,yes,no,
+Image upload to vision models,chat,should,yes,yes,"per Agent/LLM node switch; PNG, JPEG, GIF, WebP checked by their bytes; test chat, widget and API"
+File upload into the prompt (full mode),chat,should,yes,yes,"Configuration > Chat > File upload with allowed types; PDF, DOCX, TXT, MD, CSV, JSON, JSONL, HTML; text kept for later turns"
 File upload into a vector store (RAG mode),chat,could,yes,no,
 Speech to text,chat,could,yes,no,
 Text to speech,chat,could,yes,no,
@@ -43,7 +43,7 @@ Input moderation,chat,could,yes,no,
 Post-processing function on the answer,chat,could,yes,no,
 Prediction API with streaming sessions and overrides,api,must,yes,yes,
 Prediction history field for caller-managed memory,api,should,yes,yes,history replaces the stored session when sent
-Uploads in the prediction API,api,should,yes,no,
+Uploads in the prediction API,api,should,yes,yes,"uploads: file, url, file:full (Flowise shape); fileUpload/imageUrl helpers in both SDKs"
 Abort endpoint,api,must,yes,yes,
 Chat message list and delete API,api,should,yes,no,
 Flow as MCP server,api,should,yes,yes,

@@ -2,13 +2,40 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import mimetypes
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Union
 
 Event = Dict[str, Any]
+
+IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
+
+
+def file_upload(path: str, name: Optional[str] = None, mime: Optional[str] = None) -> Dict[str, str]:
+    """Reads a file into an upload for create_prediction(uploads=[...]). Images (PNG, JPEG, GIF, WebP) go to
+    vision models; other files (PDF, DOCX, TXT, ...) are read into the message. At most 4 images and 5 files,
+    4 MB each."""
+    with open(path, "rb") as handle:
+        data = handle.read()
+    file_name = name or os.path.basename(path)
+    file_mime = mime or mimetypes.guess_type(file_name)[0] or ""
+    encoded = base64.b64encode(data).decode("ascii")
+    return {
+        "type": "file" if file_mime in IMAGE_TYPES else "file:full",
+        "name": file_name,
+        "mime": file_mime,
+        "data": f"data:{file_mime or 'application/octet-stream'};base64,{encoded}",
+    }
+
+
+def image_url(url: str, name: str = "image") -> Dict[str, str]:
+    """An image the model provider fetches from an https address. Google models need file_upload instead."""
+    return {"type": "url", "name": name, "mime": "", "data": url}
 
 
 class AgentCreatorError(Exception):
@@ -115,6 +142,7 @@ class AgentCreatorClient:
         history: Optional[List[Dict[str, str]]] = None,
         human_input: Optional[Dict[str, Any]] = None,
         streaming: bool = False,
+        uploads: Optional[List[Dict[str, str]]] = None,
     ) -> Union[Dict[str, Any], Iterator[Event]]:
         """Runs a flow. Returns the full answer, or with streaming=True an iterator of events
         (token, agentFlowEvent, sourceDocuments, action, end, ...). Send human_input with the paused
@@ -136,6 +164,8 @@ class AgentCreatorClient:
             body["history"] = history
         if human_input:
             body["humanInput"] = human_input
+        if uploads:
+            body["uploads"] = uploads
         body["streaming"] = streaming
         path = f"/api/v1/prediction/{urllib.parse.quote(flow_id, safe='')}"
         if not streaming:

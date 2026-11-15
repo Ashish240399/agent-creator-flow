@@ -641,6 +641,8 @@
     chat: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     close: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
     send: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg>',
+    clip: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
+    file: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>',
     stop: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
     refresh: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg>',
     up: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v12"/><path d="M15 5.9 14 10h5.8a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.4 22H7V10l4-8a3 3 0 0 1 4 3.9Z"/></svg>',
@@ -713,6 +715,15 @@
     ".composer{display:flex;gap:8px;align-items:flex-end;padding:10px 12px;border-top:1px solid var(--as-border)}",
     ".composer textarea{flex:1;min-height:40px;max-height:140px;resize:none;padding:9px 11px;border-radius:10px;border:1px solid var(--as-border);background:var(--as-bg);color:var(--as-text);font:inherit;font-size:14px}",
     ".send{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;border:0;background:var(--as-primary);color:var(--as-on-primary)}",
+    ".attach{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;border:1px solid var(--as-border);background:var(--as-bg);color:var(--as-muted)}",
+    ".attach:hover{color:var(--as-text);border-color:var(--as-primary)}.attach[hidden],.chips[hidden],.upload-error[hidden]{display:none}",
+    ".chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 0;list-style:none;margin:0}",
+    ".chip{display:flex;align-items:center;gap:6px;max-width:100%;padding:3px 4px 3px 6px;border:1px solid var(--as-border);border-radius:8px;background:var(--as-surface);font-size:12px}",
+    ".chip img{width:24px;height:24px;border-radius:4px;object-fit:cover}.chip span{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+    ".chip button{display:grid;place-items:center;width:22px;height:22px;border:0;border-radius:6px;background:transparent;color:var(--as-muted)}.chip button:hover{color:var(--as-text)}",
+    ".upload-error{margin:6px 12px 0;font-size:12px;color:var(--as-danger)}",
+    ".sent-files{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-bottom:4px;max-width:85%}",
+    ".sent-files img{max-width:140px;max-height:110px;border-radius:10px;border:1px solid var(--as-border);object-fit:cover}",
     ".notice{margin:auto;max-width:280px;text-align:center;color:var(--as-muted);font-size:13px}",
     ".sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}"
   ].join("\n");
@@ -785,7 +796,8 @@
     this.messages = [];
     try { this.messages = JSON.parse(storageGet(this.storageKey + ":messages") || "[]").slice(-MAX_STORED_MESSAGES); } catch (error) { this.messages = []; }
     this.busy = false;
-    this.settings = { title: "Chat", welcomeMessage: "", placeholder: "Type a message", starterPrompts: [], chatFeedback: false };
+    this.settings = { title: "Chat", welcomeMessage: "", placeholder: "Type a message", starterPrompts: [], chatFeedback: false, uploads: null };
+    this.pendingUploads = [];
     this.build();
     this.loadSettings();
   };
@@ -825,7 +837,8 @@
           footerText: typeof body.footerText === "string" ? body.footerText : "",
           footerLink: httpsUrl(body.footerLink),
           showPoweredBy: body.showPoweredBy !== false,
-          launcherIconUrl: httpsUrl(body.launcherIconUrl)
+          launcherIconUrl: httpsUrl(body.launcherIconUrl),
+          uploads: readUploads(body.uploads)
         };
         self.settingsLoaded = true;
         self.applyTheme();
@@ -837,11 +850,104 @@
       });
   };
 
+  var IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+  /** What the flow accepts in chat, from the config endpoint. Anything odd turns uploads off. */
+  function readUploads(value) {
+    if (!value || typeof value !== "object") return null;
+    var images = value.images || {};
+    var files = value.files || {};
+    var number = function (item, fallback) { return typeof item === "number" && item > 0 ? item : fallback; };
+    var result = {
+      images: { enabled: images.enabled === true, maxFiles: number(images.maxFiles, 4), maxBytes: number(images.maxBytes, 4194304) },
+      files: { enabled: files.enabled === true && Array.isArray(files.extensions), maxFiles: number(files.maxFiles, 5), maxBytes: number(files.maxBytes, 4194304), extensions: Array.isArray(files.extensions) ? files.extensions.filter(function (item) { return typeof item === "string"; }) : [] }
+    };
+    return result.images.enabled || result.files.enabled ? result : null;
+  }
+
+  function extensionOf(name) {
+    var match = /\.([a-z0-9]+)$/i.exec(name || "");
+    return match ? match[1].toLowerCase() : "";
+  }
+
+  /** Shows the attach button when the flow accepts uploads, with a matching file picker. */
+  AgentStudioChatbot.prototype.applyUploads = function () {
+    var uploads = this.settings.uploads;
+    this.attachButton.hidden = !uploads;
+    if (!uploads) return;
+    var accept = [];
+    if (uploads.images.enabled) accept = accept.concat(IMAGE_TYPES);
+    if (uploads.files.enabled) accept = accept.concat(uploads.files.extensions.map(function (item) { return "." + item; }));
+    this.fileInput.setAttribute("accept", accept.join(","));
+    var label = uploads.images.enabled && uploads.files.enabled ? "Attach images or files" : uploads.images.enabled ? "Attach images" : "Attach files";
+    this.attachButton.setAttribute("aria-label", label);
+    this.attachButton.setAttribute("title", label);
+  };
+
+  /** Reads picked or dropped files into uploads, refusing types and sizes the flow does not accept. */
+  AgentStudioChatbot.prototype.addFiles = function (files) {
+    var self = this;
+    var uploads = this.settings.uploads;
+    if (!uploads) return;
+    var problems = [];
+    var reads = Array.prototype.slice.call(files).map(function (file) {
+      var asImage = IMAGE_TYPES.indexOf(file.type) >= 0 && uploads.images.enabled;
+      var asFile = !asImage && uploads.files.enabled && uploads.files.extensions.indexOf(extensionOf(file.name)) >= 0;
+      if (!asImage && !asFile) { problems.push(file.name + ": this type of file can't be attached here"); return null; }
+      var limits = asImage ? uploads.images : uploads.files;
+      if (file.size > limits.maxBytes) { problems.push(file.name + " is larger than " + Math.round(limits.maxBytes / 1048576) + " MB"); return null; }
+      return new Promise(function (resolve) {
+        var reader = new FileReader();
+        reader.onload = function () { resolve({ file: file, image: asImage, data: String(reader.result) }); };
+        reader.onerror = function () { problems.push(file.name + " could not be read"); resolve(null); };
+        reader.readAsDataURL(file);
+      });
+    });
+    Promise.all(reads).then(function (results) {
+      results.forEach(function (result) {
+        if (!result) return;
+        var limits = result.image ? uploads.images : uploads.files;
+        var sameKind = self.pendingUploads.filter(function (item) { return (item.upload.type === "file") === result.image; }).length;
+        if (sameKind >= limits.maxFiles) { problems.push("Attach at most " + limits.maxFiles + (result.image ? " images" : " files") + " to one message"); return; }
+        self.pendingUploads.push({
+          id: uuid(),
+          upload: { type: result.image ? "file" : "file:full", name: result.file.name, mime: result.file.type, data: result.data },
+          preview: result.image ? result.data : ""
+        });
+      });
+      self.uploadError.textContent = problems.join(". ");
+      self.uploadError.hidden = !problems.length;
+      self.renderChips();
+    });
+  };
+
+  AgentStudioChatbot.prototype.renderChips = function () {
+    var self = this;
+    var chips = this.chips;
+    while (chips.firstChild) chips.removeChild(chips.firstChild);
+    this.pendingUploads.forEach(function (item) {
+      var chip = el("li", { class: "chip" });
+      if (item.preview) chip.appendChild(el("img", { src: item.preview, alt: "" }));
+      else { var icon = el("i"); icon.innerHTML = ICONS.file; chip.appendChild(icon); }
+      chip.appendChild(el("span", { text: item.upload.name, title: item.upload.name }));
+      var remove = el("button", { type: "button", "aria-label": "Remove " + item.upload.name, onclick: function () {
+        self.pendingUploads = self.pendingUploads.filter(function (other) { return other.id !== item.id; });
+        self.renderChips();
+        self.input.focus();
+      } });
+      remove.innerHTML = ICONS.close;
+      chip.appendChild(remove);
+      chips.appendChild(chip);
+    });
+    chips.hidden = !this.pendingUploads.length;
+  };
+
   AgentStudioChatbot.prototype.applyTheme = function () {
     var color = this.opts.theme.primaryColor || this.settings.primaryColor;
     if (color) this.style.setProperty("--as-primary", color);
     this.titleNode.textContent = this.opts.theme.title || this.settings.title;
     this.input.placeholder = this.opts.theme.placeholder || this.settings.placeholder;
+    this.applyUploads();
     this.renderFooter();
     if (this.launcher && this.panel.hidden) this.setLauncherIcon(false);
   };
@@ -887,6 +993,16 @@
     });
     this.sendButton = el("button", { class: "send", type: "button", "aria-label": "Send message", onclick: function () { if (self.busy) self.stop(); else self.submit(); } });
     this.sendButton.innerHTML = ICONS.send;
+    this.fileInput = el("input", { type: "file", multiple: "", hidden: "", tabindex: "-1", "aria-hidden": "true" });
+    this.fileInput.addEventListener("change", function () {
+      var files = self.fileInput.files;
+      if (files && files.length) self.addFiles(files);
+      self.fileInput.value = "";
+    });
+    this.attachButton = el("button", { class: "attach", type: "button", hidden: "", "aria-label": "Attach files", onclick: function () { self.fileInput.click(); } });
+    this.attachButton.innerHTML = ICONS.clip;
+    this.chips = el("ul", { class: "chips", hidden: "", "aria-label": "Attachments" });
+    this.uploadError = el("p", { class: "upload-error", role: "alert", hidden: "" });
     var reset = el("button", { class: "icon-btn", type: "button", title: "Start a new conversation", "aria-label": "Start a new conversation", onclick: function () { self.reset(); } });
     reset.innerHTML = ICONS.refresh;
     var header = el("div", { class: "header" }, [this.titleNode, reset]);
@@ -898,7 +1014,9 @@
     this.panel = el("div", { class: "panel " + this.opts.mode, role: popup ? "dialog" : "region", "aria-label": "Chat" }, [
       header,
       this.log,
-      el("div", { class: "composer" }, [this.input, this.sendButton]),
+      this.chips,
+      this.uploadError,
+      el("div", { class: "composer" }, [this.attachButton, this.fileInput, this.input, this.sendButton]),
       this.footer = el("div", { class: "footer" })
     ]);
     this.footer.hidden = true;
@@ -910,6 +1028,14 @@
       if (this.opts.open) this.launcher.setAttribute("aria-expanded", "true");
       this.panel.addEventListener("keydown", function (event) { if (event.key === "Escape") self.toggle(false); });
     }
+    this.panel.addEventListener("dragover", function (event) {
+      if (self.settings.uploads && event.dataTransfer && Array.prototype.indexOf.call(event.dataTransfer.types, "Files") >= 0) event.preventDefault();
+    });
+    this.panel.addEventListener("drop", function (event) {
+      if (!self.settings.uploads || !event.dataTransfer || !event.dataTransfer.files.length) return;
+      event.preventDefault();
+      self.addFiles(event.dataTransfer.files);
+    });
     this.root.appendChild(this.panel);
     this.render();
   };
@@ -928,6 +1054,8 @@
     var saved = this.messages.slice(-MAX_STORED_MESSAGES).map(function (message) {
       var copy = Object.assign({}, message);
       delete copy.pending;
+      // Image previews are too large for localStorage; keep the names.
+      if (copy.attachments) copy.attachments = copy.attachments.map(function (item) { return { name: item.name }; });
       return copy;
     });
     storageSet(this.storageKey + ":messages", JSON.stringify(saved));
@@ -938,6 +1066,9 @@
     this.chatId = uuid();
     storageSet(this.storageKey + ":chatId", this.chatId);
     this.messages = [];
+    this.pendingUploads = [];
+    this.renderChips();
+    this.uploadError.hidden = true;
     this.persist();
     this.render();
     this.input.focus();
@@ -967,10 +1098,12 @@
       log.appendChild(el("p", { class: "notice", role: "alert", text: this.unavailable }));
       this.input.disabled = true;
       this.sendButton.disabled = true;
+      this.attachButton.disabled = true;
       return;
     }
     this.input.disabled = false;
     this.sendButton.disabled = false;
+    this.attachButton.disabled = false;
     if (!this.messages.length) {
       var welcome = this.opts.theme.welcomeMessage || this.settings.welcomeMessage;
       if (welcome) log.appendChild(el("p", { class: "welcome", text: welcome }));
@@ -989,6 +1122,17 @@
     var self = this;
     var row = el("div", { class: "row " + (message.role === "user" ? "user" : "bot") });
     var column = el("div", { style: "display:grid;justify-items:" + (message.role === "user" ? "end" : "start") + ";min-width:0;width:100%" });
+    if (message.attachments && message.attachments.length) {
+      column.appendChild(el("div", { class: "sent-files", "aria-label": "Attached" }, message.attachments.map(function (item) {
+        if (item.preview) return el("img", { src: item.preview, alt: item.name });
+        var chip = el("span", { class: "chip" });
+        var icon = el("i");
+        icon.innerHTML = ICONS.file;
+        chip.appendChild(icon);
+        chip.appendChild(el("span", { text: item.name }));
+        return chip;
+      })));
+    }
     var bubble = el("div", { class: "bubble" + (message.outcome ? " " + message.outcome : "") });
     if (message.pending && !message.text) {
       bubble.appendChild(el("span", { class: "typing", "aria-label": "Assistant is typing" }, [el("i"), el("i"), el("i")]));
@@ -1079,7 +1223,12 @@
     }
     var body = { question: question, streaming: true, chatId: this.chatId };
     if (this.opts.overrideConfig) body.overrideConfig = this.opts.overrideConfig;
-    this.stream(body, question);
+    var attached = this.pendingUploads;
+    if (attached.length) body.uploads = attached.map(function (item) { return item.upload; });
+    this.pendingUploads = [];
+    this.renderChips();
+    this.uploadError.hidden = true;
+    this.stream(body, question, attached.map(function (item) { return item.preview ? { name: item.upload.name, preview: item.preview } : { name: item.upload.name }; }));
   };
 
   AgentStudioChatbot.prototype.answer = function (message, button, feedback) {
@@ -1098,10 +1247,10 @@
     fetch(this.url("/api/v1/chatmessage/abort/" + encodeURIComponent(this.opts.flowId) + "/" + encodeURIComponent(this.chatId)), { method: "PUT", headers: this.headers(false) }).catch(function () {});
   };
 
-  AgentStudioChatbot.prototype.stream = function (body, userText) {
+  AgentStudioChatbot.prototype.stream = function (body, userText, attachments) {
     var self = this;
     this.messages = this.messages.filter(function (message) { return !message.local; });
-    this.messages.push({ role: "user", text: userText });
+    this.messages.push(attachments && attachments.length ? { role: "user", text: userText, attachments: attachments } : { role: "user", text: userText });
     var reply = { role: "bot", text: "", pending: true };
     this.messages.push(reply);
     this.setBusy(true);

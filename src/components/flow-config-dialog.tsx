@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { DEFAULT_FLOW_CONFIG, normalizeOrigin, OVERRIDABLE_PARAMS, type FlowConfig } from "@/lib/agentflow/flow-config";
+import { FILE_EXTENSIONS, MAX_FILES, MAX_UPLOAD_BYTES } from "@/lib/agentflow/uploads";
 
 type ApiKey = { id: string; name: string; prefix: string };
 type CodeTab = "curl" | "javascript" | "python" | "sdk" | "embed" | "mcp";
@@ -128,6 +129,7 @@ export function FlowConfigDialog({ open, onOpenChange, flowId, flowName, nodes, 
   const shownCode = codeTab === "curl" || codeTab === "javascript" || codeTab === "python" ? snippets[codeTab] : extraSnippets[codeTab];
   const publicPage = config.isPublic && !config.apiKeyId ? `${origin}/chatbot/${flowId}` : "";
   const chatbot = config.chatbot;
+  const fileUpload = config.fileUpload ?? DEFAULT_FLOW_CONFIG.fileUpload;
   const setChatbot = (change: Partial<FlowConfig["chatbot"]>) => patch({ chatbot: { ...chatbot, ...change } });
   const overridableNodes = nodes.filter((node) => OVERRIDABLE_PARAMS[node.nodeType]?.length);
 
@@ -202,6 +204,30 @@ export function FlowConfigDialog({ open, onOpenChange, flowId, flowName, nodes, 
                 ))}
                 <Button className="justify-self-start" disabled={config.starterPrompts.length >= 10} onClick={() => patch({ starterPrompts: [...config.starterPrompts, ""] })} size="sm" type="button" variant="outline"><Plus /> Add prompt</Button>
                 <p className="text-xs text-muted-foreground">Suggestions shown before the first message, in the test chat and the agentstudio widget.</p>
+              </div>
+              <div className="grid gap-2 rounded-lg border p-3">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="grid gap-0.5">
+                    <span className="text-sm font-medium">File upload</span>
+                    <span className="text-xs text-muted-foreground">People can attach documents in chat; their text is added to the message. Up to {MAX_FILES} files of {MAX_UPLOAD_BYTES / 1024 / 1024} MB each. Images are switched on per Agent or LLM node.</span>
+                  </div>
+                  <Switch aria-label="File upload" checked={fileUpload.enabled} onCheckedChange={(checked) => patch({ fileUpload: { ...fileUpload, enabled: checked } })} />
+                </div>
+                {fileUpload.enabled && (
+                  <fieldset className="flex flex-wrap gap-x-4 gap-y-2">
+                    <legend className="mb-1 text-xs text-muted-foreground">Allowed types</legend>
+                    {FILE_EXTENSIONS.map((extension) => (
+                      <label className="flex items-center gap-1.5 text-xs" key={extension}>
+                        <input
+                          checked={fileUpload.extensions.includes(extension)}
+                          onChange={(event) => patch({ fileUpload: { ...fileUpload, extensions: event.target.checked ? [...fileUpload.extensions, extension] : fileUpload.extensions.filter((item) => item !== extension) } })}
+                          type="checkbox"
+                        />
+                        {extension.toUpperCase()}
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
               </div>
               <Row detail="Thumbs up or down on each answer, saved with the message." title="Chat feedback"><Switch checked={config.chatFeedback} onCheckedChange={(checked) => patch({ chatFeedback: checked })} /></Row>
               <div className="grid gap-2 rounded-lg border p-3">

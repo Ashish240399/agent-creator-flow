@@ -37,6 +37,25 @@ if (first.action) {
 }
 ```
 
+## Images and files
+
+Turn on **Accept image uploads** on an Agent or LLM node to send images, and **File upload** in the flow's Configuration to send documents, whose text is added to the message. Up to 4 images and 5 files, 4 MB each.
+
+```ts
+import { readFile } from "node:fs/promises";
+import { fileUpload, imageUrl } from "agent-creator-sdk";
+
+const result = await client.createPrediction({
+  flowId,
+  question: "Does the photo match the invoice?",
+  uploads: [
+    fileUpload("invoice.pdf", await readFile("invoice.pdf"), "application/pdf"),
+    fileUpload("photo.jpg", await readFile("photo.jpg"), "image/jpeg"),
+    imageUrl("https://example.com/label.png", "label"),
+  ],
+});
+```
+
 ## Other calls
 
 - `client.abort(flowId, chatId)` stops a running flow and ends a run waiting for input.

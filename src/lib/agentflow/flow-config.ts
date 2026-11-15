@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { canonicalNodeKind, nodeConfig } from "@/lib/agentflow/nodes";
 import type { FlowDefinition } from "@/lib/agentflow/types";
+import { FILE_EXTENSIONS } from "@/lib/agentflow/uploads";
 
 /** Node parameters a flow owner can allow callers to override, by node kind. Scalars only. */
 export const OVERRIDABLE_PARAMS: Record<string, { param: string; label: string }[]> = {
@@ -40,6 +41,11 @@ export const flowConfigSchema = z.object({
     /** Workspace variable names callers may override through overrideConfig.vars. */
     vars: z.array(z.string().max(60)).max(100).default([]),
     nodeParams: z.array(z.object({ nodeId: z.string().max(120), param: z.string().max(60) })).max(200).default([]),
+  }).default({}),
+  /** Documents people may attach in chat; their text is added to the prompt. Images are switched on per model node. */
+  fileUpload: z.object({
+    enabled: z.boolean().default(false),
+    extensions: z.array(z.enum(FILE_EXTENSIONS)).max(FILE_EXTENSIONS.length).default(["pdf", "docx", "txt", "md", "csv", "json"]),
   }).default({}),
   starterPrompts: z.array(z.string().trim().min(1).max(200)).max(10).default([]),
   chatFeedback: z.boolean().default(false),

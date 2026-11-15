@@ -48,8 +48,37 @@ export type PredictionRequest = {
   history?: { role: "user" | "assistant"; content: string }[];
   /** Answers a run that paused for human input (the previous response had `action`). */
   humanInput?: HumanInput;
+  /** Images and documents for this message. Build them with `fileUpload` or `imageUrl`. */
+  uploads?: Upload[];
   signal?: AbortSignal;
 };
+
+/**
+ * One attachment. `file`: an image (base64 data URL) for Agent and LLM nodes with "Accept image uploads" on.
+ * `url`: an image at an https address. `file:full`: a document (base64 data URL) whose text is added to the
+ * message; the flow must allow file uploads. At most 4 images and 5 files, 4 MB each, 8 MB in all.
+ */
+export type Upload = { type: "file" | "url" | "file:full"; name: string; mime: string; data: string };
+
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  return btoa(binary);
+}
+
+/** Makes an upload from file bytes. Images go to vision models; anything else is read into the prompt. */
+export function fileUpload(name: string, bytes: Uint8Array | ArrayBuffer, mime = ""): Upload {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const type = IMAGE_TYPES.includes(mime) ? "file" : "file:full";
+  return { type, name, mime, data: `data:${mime || "application/octet-stream"};base64,${toBase64(data)}` };
+}
+
+/** An image the model provider fetches from an https address. Google models need `fileUpload` instead. */
+export function imageUrl(url: string, name = "image"): Upload {
+  return { type: "url", name, mime: "", data: url };
+}
 
 export type PredictionResponse = {
   text: string;
