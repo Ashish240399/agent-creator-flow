@@ -31,6 +31,9 @@ The Replica gap work against Flowise (`replica/`) is done for all the screens it
 | Ship surfaces | Prediction API with streaming, API keys, allowed domains, rate limits, abort, feedback, MCP server per flow, embeddable widget (`public/agentstudio.js`) with footer, "Powered by" switch and launcher icon, public chatbot page | `src/app/api/v1/` |
 | SDKs | TypeScript (`packages/sdk`) and Python (`packages/sdk-python`); both built and tested, neither published | `packages/` |
 | Chat uploads | Images for vision models (switch **Accept image uploads** on an Agent or LLM node) and documents read into the message (Configuration > Chat > File upload), in the test chat, the widget, the chatbot page, the API (`uploads`) and both SDKs; Conversations lists what was attached | `src/lib/agentflow/uploads.ts`, `src/lib/server/flow-runner.ts` |
+| Chat extras | Follow-up prompts after each answer; a Start node that starts from a form (`{{ $form.name }}`); summary and summary-buffer memory | Configuration > Chat; Start and Agent/LLM node settings |
+| Canvas | Undo and redo (Ctrl+Z, Ctrl+Shift+Z, toolbar), copy and paste nodes (Ctrl+C, Ctrl+V) | `src/lib/canvas-history.ts`, `src/components/use-canvas-history.ts` |
+| Chat message API | `GET`/`DELETE /api/v1/chatmessage/{flowId}` with Flowise filters; owner session or the flow's API key only | `src/app/api/v1/chatmessage/[flowId]/route.ts` |
 | Executions | Every run with its steps; live refresh, answer or end a waiting run, stop a running one, export as JSON | `/workspace/executions` |
 | Assistant builder | Form-based agent with stores and tools | `/workspace/assistants` |
 
@@ -38,10 +41,10 @@ The Replica gap work against Flowise (`replica/`) is done for all the screens it
 
 | Command | What it runs | Needs |
 | --- | --- | --- |
-| `npm test` | 159 unit and engine tests (templates run end to end with a stand-in model) | nothing |
+| `npm test` | 187 unit and engine tests (templates run end to end with a stand-in model) | nothing |
 | `npm run typecheck`, `npm run lint` | TypeScript and ESLint | nothing |
-| `npm run test:widget` | 9 widget checks in Chromium against a stand-in API | nothing |
-| `npm run test:python` | 9 Python SDK tests against a local server | Python 3.9+ |
+| `npm run test:widget` | 11 widget checks in Chromium against a stand-in API | nothing |
+| `npm run test:python` | 10 Python SDK tests against a local server | Python 3.9+ |
 | `npm run gate` | The Phase 3 gate, 14 checks | a running app and a test database |
 | `npm run e2e`, `npm run e2e:browser` | Flows, test chat and Conversations end to end | a running app and a test database |
 
@@ -54,23 +57,21 @@ In this order.
    - Run `GATE_APP_URL=https://agent-creator-flow.vercel.app npm run gate` (T12). It creates a throwaway account in the shared database.
    - Try the new pieces once: save a flow as a template and use it; open each built-in template; run the SQL template against a read-only test endpoint; answer a waiting run from Executions; turn on "Run items at the same time" on an Iteration.
    - Look at the widget in Safari and Firefox (the automated test covers Chromium only).
+   - Try the 2026-11-15 additions with a real model and database: follow-up prompts (Configuration > Chat), a Start node set to **A form**, an Agent with **Summary buffer** memory over a long chat, undo/redo and copy/paste on the canvas, and adding a PDF to a semantic document store (it now processes in the background).
    - Try chat uploads with a real model: turn on **Accept image uploads** on an Agent with a vision model and **File upload** in Configuration > Chat, then attach a photo and a PDF in the test chat and in the widget, and ask about both.
 2. **Publish the SDKs** (yours: needs your npm and PyPI accounts). Choose the package names and licence, add a CI build, publish `packages/sdk` and `packages/sdk-python`.
 3. **Keep `main` as the release branch.** `main` now exists and deploys to production; merge `dev` into it whenever a set of changes has passed the checks in step 1.
-4. **Remaining should-haves** from `replica/features.csv`, in this order:
-   - ~~Chat uploads~~ (done 2026-11-15; see `replica/build-log.md`, U1).
-   - Follow-up prompts after each answer.
-   - Start node with form input.
-   - Summary and summary-buffer memory.
-   - Chat message list and delete API (the data layer exists for Conversations; it needs a key-authenticated route).
-   - Canvas undo and redo, and copy and paste.
-   - Document store processing as a background job (runs inside the request today).
+4. ~~**Remaining should-haves**~~: all built on 2026-11-15 (chat uploads, follow-up prompts, Start node form, summary memory, chat message API, canvas undo/redo and copy/paste, background document processing). See `replica/build-log.md`, U1 to U3. Only publishing the Python SDK (step 2) is left among the should-haves.
 5. **Phase 4: teams and billing** (PRD section 13): roles, workspaces, invites, SSO, plans and metering (needs your Stripe account), queue mode, security hardening. Gate: a paying team of three with different roles works in two workspaces under quota.
 6. **Could-haves** when there is demand: text-to-speech and speech-to-text, lead form, input moderation, OAuth2 credentials, analytics providers, evaluations, flow categories, workspace export, Flowise JSON import (Phase 5).
 
 ## Decisions to remember
 
 - Human Input inside an Iteration or a subflow stays refused (Flowise blocks it too).
+- The chat message API needs the owner's session or the flow's API key. A public flow without a key is refused there, unlike the prediction API, so strangers can't read everyone's chats.
+- Follow-up prompts reuse one of the flow's own Agent or LLM nodes (its model and key) instead of a separate key picker.
+- A Start node set to a form needs `form` on every run; each submission starts a new run.
+- The Document stores page processes in the background; the public upsert API (`/api/v1/document-store/upsert`) still waits and returns counts, as Flowise's does.
 - Built-in templates are TypeScript modules, not JSON, because the test loader only transpiles `.ts`.
 - Templates that need something from your workspace (a document store, a query endpoint, a flow to call) open with that one field empty, and the validator asks for it.
 - The SQL template only ever sends one read-only query; the endpoint should still use a read-only database user.
