@@ -115,6 +115,38 @@ export type PredictionEvent =
   | { event: "abort"; data: { message: string; status: string } }
   | { event: "end"; data: Partial<Ids> & { text?: string; action?: PendingAction } };
 
+export type ChatMessageFilters = {
+  chatId?: string;
+  sessionId?: string;
+  chatType?: "INTERNAL" | "EXTERNAL";
+  feedbackType?: "THUMBS_UP" | "THUMBS_DOWN";
+  startDate?: string;
+  endDate?: string;
+};
+
+export type StoredChatMessage = {
+  id: string;
+  role: "userMessage" | "apiMessage";
+  content: string;
+  chatflowid: string;
+  chatId: string;
+  sessionId: string;
+  chatType: "INTERNAL" | "EXTERNAL";
+  createdDate: string;
+  executionId?: string;
+  feedback?: { rating: "THUMBS_UP" | "THUMBS_DOWN"; content?: string };
+  fileUploads?: { type: string; name: string; mime: string; size: number }[];
+  followUpPrompts?: string[];
+  action?: PendingAction;
+};
+
+function queryString(values: Record<string, string | number | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) if (value !== undefined && value !== "") params.set(key, String(value));
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
 export type ClientOptions = {
   /** Where Agent Creator runs, for example https://agents.example.com */
   baseUrl: string;
@@ -234,6 +266,21 @@ export class AgentCreatorClient {
   }
 
   /** Stops a chat's running flow and ends any run waiting for human input. */
+  /**
+   * Lists a flow's stored chat messages, newest first unless `order: "ASC"`. Needs the flow's API key.
+   * Filters: chatId, sessionId, chatType, feedbackType, startDate and endDate (YYYY-MM-DD or ISO); limit up to 1000.
+   */
+  async listChatMessages(flowId: string, filters: ChatMessageFilters & { order?: "ASC" | "DESC"; limit?: number } = {}): Promise<StoredChatMessage[]> {
+    const response = await this.request(`/api/v1/chatmessage/${encodeURIComponent(flowId)}${queryString(filters)}`, { method: "GET", headers: this.headers(false) });
+    return (await response.json()) as StoredChatMessage[];
+  }
+
+  /** Deletes a flow's stored chat messages that match the filters (every message when there are none). */
+  async deleteChatMessages(flowId: string, filters: ChatMessageFilters = {}): Promise<{ deleted: number }> {
+    const response = await this.request(`/api/v1/chatmessage/${encodeURIComponent(flowId)}${queryString(filters)}`, { method: "DELETE", headers: this.headers(false) });
+    return (await response.json()) as { deleted: number };
+  }
+
   async abort(flowId: string, chatId: string): Promise<{ status: string; running: number; waiting: number }> {
     const response = await this.request(`/api/v1/chatmessage/abort/${encodeURIComponent(flowId)}/${encodeURIComponent(chatId)}`, { method: "PUT", headers: this.headers(false) });
     return response.json() as Promise<{ status: string; running: number; waiting: number }>;

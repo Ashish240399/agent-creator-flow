@@ -85,6 +85,21 @@ export async function authorizeFlowRequest(request: Request, flowId: string, opt
   return { flow, config, workspaceId: flow.workspaceId, internal: false, corsHeaders };
 }
 
+/**
+ * For APIs that read or delete stored conversations: the owner's own session, or the flow's API key.
+ * Being public is not enough, because anyone could then read everyone's chats. Server-to-server only: no CORS.
+ */
+export async function authorizeFlowOwnerRequest(request: Request, flowId: string): Promise<{ flow: FlowRecord; workspaceId: string }> {
+  const flow = await getFlowById(flowId);
+  if (!flow) throw new AppError("Flow not found", 404);
+  const session = await getSession();
+  if (session && session.workspaceId === flow.workspaceId) return { flow, workspaceId: flow.workspaceId };
+  const config = readFlowConfig(flow.config);
+  if (!config.apiKeyId) throw new AppError("Assign an API key to this flow in its Configuration to use this API", 401);
+  if (!await verifyFlowApiKey(flow.workspaceId, config.apiKeyId, bearerToken(request))) throw new AppError("Missing or invalid API key", 401);
+  return { flow, workspaceId: flow.workspaceId };
+}
+
 /** True when a browser request comes from this app's own host. Browsers always send the real Host. */
 export function sameOrigin(request: Request, origin: string | null): boolean {
   if (!origin) return false;

@@ -67,6 +67,15 @@ class FakeAgentCreator(BaseHTTPRequestHandler):
         return self._json(200, {"status": "aborted", "running": 1, "waiting": 0})
 
 
+    def do_GET(self):
+        SEEN.append({"method": "GET", "path": self.path, "auth": self.headers.get("Authorization"), "body": None})
+        return self._json(200, [{"id": "m1", "role": "userMessage", "content": "Hi"}])
+
+    def do_DELETE(self):
+        SEEN.append({"method": "DELETE", "path": self.path, "auth": self.headers.get("Authorization"), "body": None})
+        return self._json(200, {"deleted": 2})
+
+
 class ClientTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -120,6 +129,15 @@ class ClientTest(unittest.TestCase):
         self.assertTrue(sent[1]["data"].startswith("data:text/plain;base64,"))
         self.assertEqual(base64.b64decode(sent[1]["data"].split(",", 1)[1]), b"hello")
         self.assertEqual(sent[2]["data"], "https://example.com/cat.jpg")
+
+    def test_list_and_delete_chat_messages(self):
+        messages = self.client.list_chat_messages("flow 1", chatId="c1", order="ASC", limit=10, sessionId=None)
+        self.assertEqual(messages[0]["id"], "m1")
+        self.assertEqual(SEEN[0]["path"], "/api/v1/chatmessage/flow%201?chatId=c1&order=ASC&limit=10")
+        self.assertEqual(self.client.delete_chat_messages("f", feedbackType="THUMBS_DOWN"), {"deleted": 2})
+        self.assertEqual(SEEN[1]["method"], "DELETE")
+        self.assertEqual(SEEN[1]["path"], "/api/v1/chatmessage/f?feedbackType=THUMBS_DOWN")
+        self.assertTrue(SEEN[0]["auth"].startswith("Bearer "))
 
     def test_bad_requests_are_refused_before_sending(self):
         with self.assertRaises(ValueError):

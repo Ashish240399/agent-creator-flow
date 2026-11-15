@@ -45,7 +45,7 @@ Prediction API with streaming sessions and overrides,api,must,yes,yes,
 Prediction history field for caller-managed memory,api,should,yes,yes,history replaces the stored session when sent
 Uploads in the prediction API,api,should,yes,yes,"uploads: file, url, file:full (Flowise shape); fileUpload/imageUrl helpers in both SDKs"
 Abort endpoint,api,must,yes,yes,
-Chat message list and delete API,api,should,yes,no,
+Chat message list and delete API,api,should,yes,yes,"GET and DELETE /api/v1/chatmessage/{flowId} with Flowise filters; owner session or the flow's API key only, never just public; SDK methods"
 Flow as MCP server,api,should,yes,yes,
 API keys hashed and shown once,api,must,yes,yes,no reveal: hashed keys cannot be shown again (by design)
 Allowed domains rate limit override allow-list,api,must,yes,yes,

@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { AgentflowEvent, ChatHistoryItem, PendingAction } from "@/lib/agentflow/engine";
 import { MESSAGE_SCAN_LIMIT, paginate, summarizeConversations, type ConversationFeedback, type ConversationFilters } from "@/lib/agentflow/conversations";
+import type { ChatMessageQuery } from "@/lib/agentflow/chat-message-query";
 import type { UploadSummary } from "@/lib/agentflow/uploads";
 import { getDatabase } from "@/lib/server/mongo";
 
@@ -158,3 +159,64 @@ export async function exportConversations(workspaceId: string, chatflowid: strin
   return { conversations: Array.from(chats.values()), truncated: messages.length >= MESSAGE_EXPORT_LIMIT };
 }
 
+
+// ---- Chat message API (GET and DELETE /api/v1/chatmessage/{flowId}) ----
+
+function apiMessageQuery(workspaceId: string, chatflowid: string, query: ChatMessageQuery): Record<string, unknown> {
+  const filter: Record<string, unknown> = { workspaceId, chatflowid };
+  if (query.chatId) filter.chatId = query.chatId;
+  if (query.sessionId) filter.sessionId = query.sessionId;
+  if (query.chatType) filter.chatType = query.chatType;
+  if (query.startDate || query.endDate) filter.createdDate = { ...(query.startDate ? { $gte: query.startDate } : {}), ...(query.endDate ? { $lte: query.endDate } : {}) };
+  return filter;
+}
+
+/** IDs of the messages rated this way, so the feedback filter can run inside the message query. */
+async function ratedMessageIds(workspaceId: string, chatflowid: string, rating: NonNullable<ChatMessageQuery["feedback"]>): Promise<string[]> {
+  const rows = await (await feedbackCollection()).find({ workspaceId, chatflowid, rating }, { projection: { _id: 0, messageId: 1 } }).limit(MESSAGE_EXPORT_LIMIT).toArray();
+  return rows.map((row) => row.messageId);
+}
+
+/** Messages of one flow for the API, each with its rating. Never includes attachment text or run details. */
+export async function listChatMessages(workspaceId: string, chatflowid: string, query: ChatMessageQuery) {
+  const filter = apiMessageQuery(workspaceId, chatflowid, query);
+  if (query.feedback) filter.id = { $in: await ratedMessageIds(workspaceId, chatflowid, query.feedback) };
+  const messages = await (await messageCollection())
+    .find(filter, { projection: { _id: 0, id: 1, role: 1, content: 1, chatId: 1, sessionId: 1, chatType: 1, executionId: 1, fileUploads: 1, followUpPrompts: 1, action: 1, createdDate: 1 } })
+    .sort({ createdDate: query.order === "ASC" ? 1 : -1 })
+    .limit(query.limit)
+    .toArray();
+  const ids = messages.map((message) => message.id);
+  const feedback = ids.length
+    ? await (await feedbackCollection()).find({ workspaceId, chatflowid, messageId: { $in: ids } }, { projection: { _id: 0, messageId: 1, rating: 1, content: 1 } }).toArray()
+    : [];
+  const byMessage = new Map(feedback.map((item) => [item.messageId, item]));
+  return messages.map((message) => {
+    const rating = byMessage.get(message.id);
+    return {
+      ...message,
+      chatflowid,
+      createdDate: new Date(message.createdDate).toISOString(),
+      ...(rating ? { feedback: { rating: rating.rating, ...(rating.content ? { content: rating.content } : {}) } } : {}),
+    };
+  });
+}
+
+/** Deletes the matching messages and their ratings. With no filters, every message of the flow. */
+export async function deleteChatMessages(workspaceId: string, chatflowid: string, query: Omit<ChatMessageQuery, "order" | "limit">): Promise<number> {
+  const filter = apiMessageQuery(workspaceId, chatflowid, { ...query, order: "ASC", limit: 1 });
+  if (query.feedback) filter.id = { $in: await ratedMessageIds(workspaceId, chatflowid, query.feedback) };
+  const messages = await messageCollection();
+  const feedback = await feedbackCollection();
+  let deleted = 0;
+  // In batches, so a large flow never loads every ID at once.
+  for (;;) {
+    const batch = (await messages.find(filter, { projection: { _id: 0, id: 1 } }).limit(1000).toArray()).map((item) => item.id);
+    if (!batch.length) break;
+    const result = await messages.deleteMany({ workspaceId, chatflowid, id: { $in: batch } });
+    await feedback.deleteMany({ workspaceId, chatflowid, messageId: { $in: batch } });
+    deleted += result.deletedCount ?? 0;
+    if (batch.length < 1000) break;
+  }
+  return deleted;
+}

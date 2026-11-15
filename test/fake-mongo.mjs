@@ -3,8 +3,21 @@
  * client cache in src/lib/server/mongo.ts so the real data-layer functions run unchanged.
  * Install it before importing any module under src/lib/server.
  */
+function matchValue(actual, expected) {
+  if (expected instanceof Date) return actual instanceof Date && actual.getTime() === expected.getTime();
+  if (expected && typeof expected === "object" && !Array.isArray(expected)) {
+    return Object.entries(expected).every(([op, value]) => {
+      if (op === "$in") return value.includes(actual);
+      if (op === "$gte") return actual >= value;
+      if (op === "$lte") return actual <= value;
+      throw new Error(`fake-mongo: unsupported operator ${op}`);
+    });
+  }
+  return actual === expected;
+}
+
 function matches(doc, filter) {
-  return Object.entries(filter).every(([key, value]) => (value && typeof value === "object" && Array.isArray(value.$in) ? value.$in.includes(doc[key]) : doc[key] === value));
+  return Object.entries(filter).every(([key, value]) => matchValue(doc[key], value));
 }
 
 function project(doc, projection) {

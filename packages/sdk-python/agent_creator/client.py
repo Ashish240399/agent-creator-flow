@@ -13,6 +13,11 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Union
 
 Event = Dict[str, Any]
 
+def _query(filters: Dict[str, Any]) -> str:
+    pairs = {key: str(value) for key, value in filters.items() if value is not None and value != ""}
+    return f"?{urllib.parse.urlencode(pairs)}" if pairs else ""
+
+
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 
@@ -180,6 +185,15 @@ class AgentCreatorClient:
                 yield from parse_event_stream(response)
 
         return events()
+
+    def list_chat_messages(self, flow_id: str, **filters: Any) -> List[Dict[str, Any]]:
+        """Lists a flow's stored chat messages (needs the flow's API key). Filters: chatId, sessionId, chatType,
+        feedbackType, startDate, endDate (YYYY-MM-DD or ISO), order ("ASC" or "DESC") and limit (up to 1000)."""
+        return self._json("GET", f"/api/v1/chatmessage/{urllib.parse.quote(flow_id, safe='')}{_query(filters)}")
+
+    def delete_chat_messages(self, flow_id: str, **filters: Any) -> Dict[str, Any]:
+        """Deletes a flow's stored chat messages that match the filters; every message when there are none."""
+        return self._json("DELETE", f"/api/v1/chatmessage/{urllib.parse.quote(flow_id, safe='')}{_query(filters)}")
 
     def abort(self, flow_id: str, chat_id: str) -> Dict[str, Any]:
         """Stops a chat's running flow and ends any run waiting for human input."""
