@@ -60,6 +60,7 @@ function fakeCollection() {
       if (!doc) {
         if (!options.upsert) return { matchedCount: 0, modifiedCount: 0 };
         doc = Object.fromEntries(Object.entries(filter).filter(([, value]) => typeof value !== "object" || value instanceof Date));
+        Object.assign(doc, structuredClone(update.$setOnInsert ?? {}));
         docs.push(doc);
       }
       Object.assign(doc, structuredClone(update.$set ?? {}));

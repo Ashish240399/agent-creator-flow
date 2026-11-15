@@ -5,7 +5,8 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { AppError } from "@/lib/server/errors";
 import { getDatabase } from "@/lib/server/mongo";
-import type { Session } from "@/lib/server/session";
+import type { SessionClaims } from "@/lib/server/session";
+import { createWorkspaceRecord, ensureHomeMembership, workspaceCollections } from "@/lib/server/workspaces";
 
 const userCollectionName = "users";
 const passwordRounds = 12;
@@ -42,10 +43,8 @@ async function getUserCollection() {
   return db.collection<UserRecord>(userCollectionName);
 }
 
-export async function registerAccount(input: RegistrationInput): Promise<Session> {
-  const db = await getDatabase();
+export async function registerAccount(input: RegistrationInput): Promise<SessionClaims> {
   const users = await getUserCollection();
-  const workspaces = db.collection("workspaces");
 
   if (await users.findOne({ email: input.email }, { projection: { _id: 1 } })) {
     throw new AppError("An account with this email already exists", 409);
@@ -63,17 +62,14 @@ export async function registerAccount(input: RegistrationInput): Promise<Session
     createdAt,
   };
 
-  await workspaces.insertOne({
-    id: workspaceId,
-    ownerId: userId,
-    name: `${input.name}'s workspace`,
-    createdAt,
-  });
+  await createWorkspaceRecord(userId, `${input.name}'s workspace`.slice(0, 80), workspaceId);
 
   try {
     await users.insertOne(user);
   } catch (error) {
+    const { workspaces, memberships } = await workspaceCollections();
     await workspaces.deleteOne({ id: workspaceId, ownerId: userId });
+    await memberships.deleteMany({ workspaceId });
     if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
       throw new AppError("An account with this email already exists", 409);
     }
@@ -83,7 +79,7 @@ export async function registerAccount(input: RegistrationInput): Promise<Session
   return { userId, workspaceId, email: input.email };
 }
 
-export async function authenticateAccount(input: CredentialInput): Promise<Session> {
+export async function authenticateAccount(input: CredentialInput): Promise<SessionClaims> {
   const users = await getUserCollection();
 
   const user = await users.findOne({ email: input.email });
@@ -91,5 +87,6 @@ export async function authenticateAccount(input: CredentialInput): Promise<Sessi
     throw new AppError("Email or password is incorrect", 401);
   }
 
+  await ensureHomeMembership(user.id, user.workspaceId);
   return { userId: user.id, workspaceId: user.workspaceId, email: user.email };
 }
