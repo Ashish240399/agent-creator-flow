@@ -1,0 +1,11 @@
+.session*.json
+.final-account
+.demo-password
+rec/
+shots/
+meta/
+cards/
+annotated/
+out/
+fail-*.png
+eval-questions.csv
