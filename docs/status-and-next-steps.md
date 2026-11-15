@@ -1,6 +1,30 @@
 # Status and next steps
 
-Last updated 2026-11-15. Start here when you pick the project up again.
+Last updated 2026-11-15 (Phase 4 in progress). Start here when you pick the project up again.
+
+## Phase 4 and 5: where it stopped (2026-11-15)
+
+Plan and decisions: `docs/superpowers/plans/2026-11-15-phase-4-and-5.md`. Everything below is on branch
+`claude/zealous-tesla-7qv2kh`, not yet merged into `dev`. 216 tests pass.
+
+**Built (Phase 4):**
+- Workspaces and roles (owner, admin, editor, viewer), checked on every request; a test fails if a new route forgets the role check.
+- Team page (`/workspace/team`): invite links, members, role changes, leave, create / rename / switch / delete workspaces; workspace switcher in the builder header.
+- Plans (Free, Pro, Business in `src/lib/agentflow/plans.ts`), monthly message metering and quotas on workspaces, seats and flows; Plan and usage page (`/workspace/billing`).
+- Single sign-on with OpenID Connect, DNS-verified domains, Require SSO (the owner keeps a password).
+- Queue mode: durable job queue in MongoDB (`src/lib/server/jobs.ts`); document processing runs on it; daily cron in `vercel.json`.
+- Hardening: audit log (Activity on the Team page), password change, sign out everywhere, sign-in rate limits, security headers.
+
+**Remaining, in this order:**
+1. **Stripe billing (needs you).** Install the Stripe integration from the Vercel Marketplace on the `agent-creator-flow` project (it needs your Stripe account). Then build Checkout, the Customer Portal and the signed webhook against the env vars it adds; `saveBillingAccount` in `src/lib/server/billing.ts` is what the webhook calls. Until then `billingConnected` is false and everyone gets `DEFAULT_PLAN`.
+2. **Before deploying Phase 4, set `DEFAULT_PLAN`** in Vercel (production and preview). Without it every existing account falls to the Free limits (500 messages a month, 1 workspace, 2 seats). Set `business` to keep today's behaviour until billing is live. Also set `CRON_SECRET` (16+ random characters).
+3. **Phase 5: flow categories** — tags on flows and assistants, filter and edit in the Flows list.
+4. **Phase 5: analytics providers** — Langfuse and LangSmith per flow (Configuration > Analytics), new credential types, a trace with a span per step sent in the background after each run.
+5. **Phase 5: evaluations** — datasets (CSV import), evaluators (exact match, contains, regex, valid JSON, LLM judge), runs of a flow over a dataset as queued jobs (metered by `evaluationRunsPerMonth`), results and comparing two runs.
+6. **Check by hand** with your real database: invite a second account, switch workspaces, try a viewer, set up SSO against a test identity provider (Google Workspace or Okta developer account), add a PDF to a semantic store (now queued).
+
+**Not verified here:** a real MongoDB (this session uses an in-memory stand-in), a real identity provider, and Stripe.
+
 
 ## Where we are
 
