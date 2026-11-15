@@ -46,6 +46,8 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Undo2,
+  Redo2,
   Wrench,
   X,
 } from "lucide-react";
@@ -79,6 +81,8 @@ import type { FlowDefinition } from "@/lib/agentflow/types";
 import { uploadCapabilities } from "@/lib/agentflow/uploads";
 import { formDefinitionIssues, formQuestion, startFormOf, type FormValues } from "@/lib/agentflow/start-form";
 import { StartFormView } from "@/components/start-form-view";
+import { useCanvasHistory } from "@/components/use-canvas-history";
+import { copySelection, pasteClipboard, type Clipboard } from "@/lib/canvas-history";
 import { acceptAttribute, addPendingUploads, canUpload, formatBytes, type PendingUpload } from "@/lib/upload-client";
 
 type FlowSummary = { id: string; name: string; updatedAt?: string };
@@ -330,6 +334,14 @@ export function AgentBuilder() {
   const [authOpen, setAuthOpen] = useState(false);
   const [rightTab, setRightTab] = useState<"chat" | "settings">("chat");
   const [saveState, setSaveState] = useState<"preview" | "editing" | "saving" | "saved">("preview");
+  const applyHistory = useCallback(({ nodes: restoredNodes, edges: restoredEdges }: { nodes: CanvasNode[]; edges: Edge[] }) => {
+    setNodes(restoredNodes);
+    setEdges(restoredEdges);
+    setSaveState((state) => (state === "saving" ? state : "editing"));
+  }, []);
+  const history = useCanvasHistory(nodes, edges, applyHistory);
+  const resetHistory = history.reset;
+  const clipboardRef = useRef<Clipboard | null>(null);
   const [workspaceError, setWorkspaceError] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -421,7 +433,8 @@ export function AgentBuilder() {
     setMessages([]);
     setChatId(crypto.randomUUID());
     setSaveState("saved");
-  }, []);
+    resetHistory();
+  }, [resetHistory]);
 
   const loadWorkspace = useCallback(async () => {
     try {
@@ -461,7 +474,9 @@ export function AgentBuilder() {
       setWorkspaceVariables(variableResult.variables as VariableSummary[]);
       setDocumentStores(storesResult.stores as StoreSummary[]);
       setTools(toolsResult.tools as ToolSummary[]);
-      setFlows(options);
+      // A save can finish while this list is still loading (a cold server answers slowly): keep flows saved
+      // since, or the picker loses the open flow and shows its raw ID.
+      setFlows((current) => [...current.filter((flow) => !options.some((option: FlowSummary) => option.id === flow.id)), ...options]);
       // Open a flow from a link such as /?flowId=... (used by the Executions and Flows screens).
       // /?new=1 starts a blank flow instead of reopening the most recent one.
       const params = new URLSearchParams(window.location.search);
@@ -581,6 +596,42 @@ export function AgentBuilder() {
     markEdited();
   };
 
+  /** Copies the selected nodes (and the edges between them) for pasting into this or another flow. */
+  const copyNodes = useCallback(() => {
+    const copied = copySelection(nodes, edges);
+    if (copied) clipboardRef.current = copied as Clipboard;
+    return Boolean(copied);
+  }, [nodes, edges]);
+
+  const pasteNodes = useCallback(() => {
+    const clipboard = clipboardRef.current;
+    if (!clipboard) return false;
+    const pasted = pasteClipboard(clipboard, (node) => `${node.data.nodeType ?? "node"}-${crypto.randomUUID().slice(0, 8)}`);
+    setNodes((current) => [...current.map((node) => (node.selected ? { ...node, selected: false } : node)), ...(pasted.nodes as CanvasNode[])]);
+    setEdges((current) => [...current, ...(pasted.edges as Edge[])]);
+    // Pasting again places the next copies a step further on.
+    clipboardRef.current = { nodes: pasted.nodes.map((node) => ({ ...node, selected: false })), edges: pasted.edges };
+    setSelectedNodeId(pasted.nodes.length === 1 ? pasted.nodes[0].id : null);
+    markEdited();
+    return true;
+  }, [markEdited]);
+
+  // Ctrl or Cmd + Z / Shift + Z / Y / C / V on the canvas. Typing in a field keeps the browser's own behaviour.
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.closest("input, textarea, select, [contenteditable=true], [role=dialog]") || target.isContentEditable)) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) { if (history.undo()) event.preventDefault(); }
+      else if ((key === "z" && event.shiftKey) || key === "y") { if (history.redo()) event.preventDefault(); }
+      else if (key === "c" && !window.getSelection()?.toString()) { if (copyNodes()) event.preventDefault(); }
+      else if (key === "v") { if (pasteNodes()) event.preventDefault(); }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [history, copyNodes, pasteNodes]);
+
   const createNewFlow = () => {
     setFlowId(null);
     setFlowConfig(DEFAULT_FLOW_CONFIG);
@@ -588,6 +639,7 @@ export function AgentBuilder() {
     setNodes(starterNodes());
     setEdges(starterEdges());
     setSelectedNodeId("agent-1");
+    history.reset();
     resetChat();
     setSaveState("preview");
     setWorkspaceError("");
@@ -954,7 +1006,8 @@ export function AgentBuilder() {
               value={flowId ?? "__new"}
             >
               <SelectTrigger className="h-9 w-full bg-background text-xs font-medium" id="flow-select">
-                <SelectValue />
+                {/* Labels come from the lists here, not from items the menu has registered, so a just-saved flow shows its name. */}
+                <SelectValue>{(value: string) => (value === "__new" || value === flowId ? flowName : flows.find((flow) => flow.id === value)?.name ?? flowName)}</SelectValue>
               </SelectTrigger>
               <SelectContent align="start">
                 <SelectItem value="__new">{flowId ? "＋ New agent flow" : flowName}</SelectItem>
@@ -1035,6 +1088,13 @@ export function AgentBuilder() {
               {issues.length > 0 && (
                 <Badge className="h-4 px-1.5 text-[10px]" variant={blockingIssues.length ? "destructive" : "secondary"}>{issues.length}</Badge>
               )}
+            </Button>
+            <div className="h-4 w-px bg-border" />
+            <Button aria-label="Undo" className="text-muted-foreground" disabled={!history.canUndo} onClick={() => history.undo()} size="icon-sm" title="Undo (Ctrl+Z)" type="button" variant="ghost">
+              <Undo2 aria-hidden="true" />
+            </Button>
+            <Button aria-label="Redo" className="text-muted-foreground" disabled={!history.canRedo} onClick={() => history.redo()} size="icon-sm" title="Redo (Ctrl+Shift+Z)" type="button" variant="ghost">
+              <Redo2 aria-hidden="true" />
             </Button>
             <div className="flex-1" />
             <span className="font-mono text-xs tabular-nums text-muted-foreground">{Math.round(viewport.zoom * 100)}%</span>

@@ -112,7 +112,9 @@ function summaryFor(data: FlowNodeData): string {
   }
   if (nodeType === "start") {
     const keys = Array.isArray(config.flowState) ? config.flowState.length : 0;
-    return keys ? `Chat input · ${keys} state key${keys === 1 ? "" : "s"}` : "Chat input";
+    const fields = Array.isArray(config.formFields) ? config.formFields.length : 0;
+    const input = config.inputType === "form" ? `Form · ${fields} field${fields === 1 ? "" : "s"}` : "Chat input";
+    return keys ? `${input} · ${keys} state key${keys === 1 ? "" : "s"}` : input;
   }
   return nodeMetadata[nodeType].helper;
 }

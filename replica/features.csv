@@ -2,8 +2,8 @@ feature,area,priority,original,clone,notes
 Sign up and sign in with email and password,accounts,must,yes,yes,
 Canvas: add nodes from a palette and connect them,canvas,must,yes,yes,React Flow; click to add
 Canvas: drag an edge into empty space to add a connected node,canvas,could,yes,no,
-Canvas: undo and redo,canvas,should,yes,no,
-Canvas: copy and paste nodes,canvas,should,yes,no,
+Canvas: undo and redo,canvas,should,yes,yes,"Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y and toolbar buttons; a drag or typing undoes as one step; 100 steps"
+Canvas: copy and paste nodes,canvas,should,yes,yes,"Ctrl+C and Ctrl+V of selected nodes with the edges between them; Iteration children kept; never the Start node; works across flows in one tab"
 Canvas: minimap zoom and fit view,canvas,should,yes,yes,
 Validation checklist that focuses the node,canvas,must,yes,yes,
 Generate an Agentflow from a text prompt,canvas,could,yes,no,
