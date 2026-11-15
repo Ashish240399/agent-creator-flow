@@ -59,7 +59,7 @@ Variables static and runtime,resources,must,yes,yes,
 Custom tools HTTP and JavaScript,resources,must,yes,yes,
 Remote MCP tools,resources,must,yes,yes,
 Document stores full lifecycle,knowledge,must,yes,yes,
-Document store processing as a background job,knowledge,should,yes,partial,runs inside the request
+Document store processing as a background job,knowledge,should,yes,yes,"reading and splitting in the request (bad sources fail at once), embedding and saving after the response; the page polls; a loader cut off is marked as an error after 6 minutes; the public upsert API still waits for counts"
 Pluggable embeddings and vector stores,knowledge,could,yes,partial,OpenAI plus Atlas only
 Assistant builder (custom),builders,must,yes,yes,
 OpenAI and Azure hosted assistants,builders,could,yes,no,

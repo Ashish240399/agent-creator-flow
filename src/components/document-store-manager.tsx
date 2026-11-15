@@ -2,7 +2,7 @@
 
 import { ArrowLeft, Code2, Eye, FileText, Globe, History, Pencil, Plus, RefreshCw, Search, Trash2, Type, Upload } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -152,6 +152,35 @@ export function DocumentStoreManager() {
     void loadHistory(selectedId).catch(() => undefined);
   }, [selectedId, loadStore, loadHistory]);
 
+  // Processing runs in the background: while any loader is SYNCING, re-read the store every 2 seconds and say
+  // when it finishes. The page can be left; the work carries on.
+  const syncing = loaders.filter((loader) => loader.status === "SYNCING").map((loader) => loader.id).join(",");
+  const watched = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (!syncing || !selectedId) return;
+    for (const loader of loaders) if (loader.status === "SYNCING") watched.current.set(loader.id, loader.name);
+    const timer = window.setInterval(() => { void loadStore(selectedId).catch(() => undefined); }, 2000);
+    return () => window.clearInterval(timer);
+    // `loaders` is read only to note which ones are working; the poll restarts when that set changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncing, selectedId, loadStore]);
+  useEffect(() => {
+    if (!watched.current.size) return;
+    const finished = loaders.filter((loader) => watched.current.has(loader.id) && loader.status !== "SYNCING");
+    if (!finished.length) return;
+    for (const loader of finished) watched.current.delete(loader.id);
+    const failed = finished.filter((loader) => loader.status === "ERROR");
+    const done = finished.filter((loader) => loader.status === "SYNC");
+    if (done.length === 1 && done[0].lastResult) setLastCounts(done[0].lastResult);
+    const parts = [
+      done.length ? `Processed ${done.length === 1 ? done[0].name : `${done.length} loaders`}${done.length === 1 && done[0].lastResult ? `: ${countsText(done[0].lastResult)}` : ""}.` : "",
+      failed.length ? `${failed.length} failed: ${failed.map((loader) => `${loader.name} (${loader.error ?? "error"})`).join("; ")}.` : "",
+    ].filter(Boolean);
+    setNotice(parts.join(" "));
+    void refreshStores().catch(() => undefined);
+    if (selectedId) void loadHistory(selectedId).catch(() => undefined);
+  }, [loaders, refreshStores, loadHistory, selectedId]);
+
   const run = async (action: () => Promise<void>) => {
     setBusy(true); setError(""); setNotice("");
     try { await action(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Request failed"); }
@@ -208,10 +237,10 @@ export function DocumentStoreManager() {
     void run(async () => {
       const data = loaderForm();
       const result = await requestJson(replaceId ? storeUrl(`/documents/${encodeURIComponent(replaceId)}`) : storeUrl("/documents"), { method: replaceId ? "PUT" : "POST", body: data });
-      setLastCounts(result.counts); setPreview(null); setFile(null); setReplaceId(null);
+      setLastCounts(null); setPreview(null); setFile(null); setReplaceId(null);
       const input = document.getElementById("store-file") as HTMLInputElement | null; if (input) input.value = "";
-      await Promise.all([refreshStores(), loadStore(selectedId!), loadHistory(selectedId!)]);
-      setNotice(`Upsert finished: ${countsText(result.counts)}.`);
+      await Promise.all([refreshStores(), loadStore(selectedId!)]);
+      setNotice(`Processing ${result.document.name} in the background. You can leave this page; it carries on.`);
     });
   };
 
@@ -284,8 +313,8 @@ export function DocumentStoreManager() {
     if (!window.confirm("Re-run every loader from its stored source? Unchanged chunks are skipped.")) return;
     void run(async () => {
       const result = await requestJson(storeUrl("/refresh"), { method: "POST" });
-      await Promise.all([refreshStores(), loadStore(selectedId!), loadHistory(selectedId!)]);
-      setNotice(`Refresh finished: ${countsText(result.counts)}.${result.failures.length ? ` ${result.failures.length} loader(s) failed: ${result.failures.map((item: { name: string; message: string }) => `${item.name} (${item.message})`).join("; ")}` : ""}`);
+      await Promise.all([refreshStores(), loadStore(selectedId!)]);
+      setNotice(`Refreshing ${result.started} loader${result.started === 1 ? "" : "s"} in the background.`);
     });
   };
 
@@ -372,7 +401,7 @@ export function DocumentStoreManager() {
                 <div className="rounded-lg border" key={loader.id}>
                   <div className="flex flex-wrap items-center gap-3 p-3 text-sm">
                     <span className="min-w-0 flex-1"><strong className="block truncate">{loader.name}</strong><span className="text-xs text-muted-foreground">{LOADER_TYPES.find((item) => item.id === (loader.loader ?? "file"))?.label} · {SPLITTER_TYPES.find((item) => item.id === (loader.options?.splitter?.type ?? "recursive"))?.label} · {loader.chunkCount} chunks{loader.lastResult ? ` · ${countsText(loader.lastResult)}` : ""}</span>{loader.error && <span className="block text-xs text-destructive">{loader.error}</span>}</span>
-                    <Badge variant={loader.status === "ERROR" ? "destructive" : "secondary"}>{loader.status ?? "SYNC"}</Badge>
+                    <Badge variant={loader.status === "ERROR" ? "destructive" : "secondary"}>{loader.status === "SYNCING" ? "Processing…" : loader.status ?? "SYNC"}</Badge>
                     <Button disabled={busy} onClick={() => toggleChunks(loader.id)} size="sm" type="button" variant="ghost">{openLoader === loader.id ? "Hide chunks" : "Chunks"}</Button>
                     <Button aria-label={`Edit settings for ${loader.name}`} disabled={busy} onClick={() => editLoaderSettings(loader)} size="icon-sm" type="button" variant="ghost"><Pencil /></Button>
                     <Button aria-label={`View API for ${loader.name}`} onClick={() => setApiFor(apiFor === loader.id ? null : loader.id)} size="icon-sm" type="button" variant="ghost"><Code2 /></Button>

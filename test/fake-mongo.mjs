@@ -55,13 +55,20 @@ function fakeCollection() {
       Object.assign(doc, update.$set);
       return structuredClone(doc);
     },
-    async updateOne(filter, update) {
-      const doc = docs.find((item) => matches(item, filter));
-      if (!doc) return { matchedCount: 0, modifiedCount: 0 };
-      Object.assign(doc, update.$set ?? {});
+    async updateOne(filter, update, options = {}) {
+      let doc = docs.find((item) => matches(item, filter));
+      if (!doc) {
+        if (!options.upsert) return { matchedCount: 0, modifiedCount: 0 };
+        doc = Object.fromEntries(Object.entries(filter).filter(([, value]) => typeof value !== "object" || value instanceof Date));
+        docs.push(doc);
+      }
+      Object.assign(doc, structuredClone(update.$set ?? {}));
+      for (const [key, value] of Object.entries(update.$inc ?? {})) doc[key] = (doc[key] ?? 0) + value;
       for (const key of Object.keys(update.$unset ?? {})) delete doc[key];
       return { matchedCount: 1, modifiedCount: 1 };
     },
+    async insertMany(items) { for (const item of items) docs.push(structuredClone(item)); return { acknowledged: true, insertedCount: items.length }; },
+    async countDocuments(filter) { return docs.filter((doc) => matches(doc, filter)).length; },
     async deleteMany(filter) {
       const before = docs.length;
       for (let index = docs.length - 1; index >= 0; index -= 1) if (matches(docs[index], filter)) docs.splice(index, 1);

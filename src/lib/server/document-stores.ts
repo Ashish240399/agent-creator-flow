@@ -331,7 +331,35 @@ async function readSourceFile(fileId: string): Promise<Buffer> {
  * Adds a loader to a store, or re-processes an existing one (documentId) with a new source and settings.
  * Chunks are saved and embedded in the same request; the loader row shows SYNCING meanwhile.
  */
-export async function processLoader(workspaceId: string, storeId: string, input: LoaderInput | undefined, rawOptions: unknown, documentId?: string, action: UpsertHistoryEntry["action"] = "process"): Promise<{ document: StoreDocument; counts: UpsertCounts }> {
+/** Runs a task after the response is sent (Next's `after`). Tests pass a runner they can await. */
+export type BackgroundRunner = (task: () => Promise<void>) => void;
+
+/** A loader still SYNCING after this long was cut off (the function hit its time limit or the server restarted). */
+export const STALE_SYNC_MS = 6 * 60_000;
+const STALE_SYNC_MESSAGE = "Processing stopped before it finished. Process this loader again.";
+
+type LoaderArgs = [workspaceId: string, storeId: string, input: LoaderInput | undefined, rawOptions: unknown, documentId?: string, action?: UpsertHistoryEntry["action"]];
+
+/** Loads, splits and upserts one loader, and waits for it. Used by the public upsert API and refresh. */
+export async function processLoader(...args: LoaderArgs): Promise<{ document: StoreDocument; counts: UpsertCounts }> {
+  const { document, upsert } = await prepareLoader(...args);
+  const counts = await upsert();
+  return { document: { ...document, status: "SYNC", lastResult: counts }, counts };
+}
+
+/**
+ * The same, but embedding and saving the chunks run after the response. Reading and splitting still happen first,
+ * so a bad file or page fails the request itself. The document comes back SYNCING and turns SYNC (with lastResult)
+ * or ERROR when the work is done.
+ */
+export async function processLoaderInBackground(background: BackgroundRunner, ...args: LoaderArgs): Promise<{ document: StoreDocument }> {
+  const { document, upsert } = await prepareLoader(...args);
+  // The error is stored on the document; nothing is waiting for the promise.
+  background(async () => { await upsert().catch(() => undefined); });
+  return { document };
+}
+
+async function prepareLoader(workspaceId: string, storeId: string, input: LoaderInput | undefined, rawOptions: unknown, documentId?: string, action: UpsertHistoryEntry["action"] = "process"): Promise<{ document: StoreDocument; upsert: () => Promise<UpsertCounts> }> {
   const store = await getDocumentStore(workspaceId, storeId);
   const { documents } = await collections();
   const existing = documentId ? await documents.findOne({ workspaceId, storeId, id: documentId }) : null;
@@ -374,16 +402,34 @@ export async function processLoader(workspaceId: string, storeId: string, input:
   void _id;
   await documents.updateOne({ workspaceId, storeId, id: document.id }, { $set: stored }, { upsert: true });
 
-  try {
-    const counts = await upsertLoaderChunks(store, document, pieces, existing ? options.cleanup : "incremental");
-    await documents.updateOne({ workspaceId, storeId, id: document.id }, { $set: { status: "SYNC", chunkCount: document.chunkCount, lastResult: counts, updatedAt: new Date() }, $unset: { error: "" } });
-    await recordHistory({ workspaceId, storeId, documentId: document.id, documentName: name, action, counts, splitter: options.splitter });
-    return { document: { ...document, status: "SYNC", lastResult: counts }, counts };
-  } catch (error) {
-    const message = error instanceof AppError ? error.message : "Processing failed";
-    await documents.updateOne({ workspaceId, storeId, id: document.id }, { $set: { status: "ERROR", error: message, updatedAt: new Date() } });
-    throw error;
-  }
+  const upsert = async () => {
+    try {
+      const counts = await upsertLoaderChunks(store, document, pieces, existing ? options.cleanup : "incremental");
+      await documents.updateOne({ workspaceId, storeId, id: document.id }, { $set: { status: "SYNC", chunkCount: document.chunkCount, lastResult: counts, updatedAt: new Date() }, $unset: { error: "" } });
+      await recordHistory({ workspaceId, storeId, documentId: document.id, documentName: name, action, counts, splitter: options.splitter });
+      return counts;
+    } catch (error) {
+      const message = error instanceof AppError ? error.message : "Processing failed";
+      await documents.updateOne({ workspaceId, storeId, id: document.id }, { $set: { status: "ERROR", error: message, updatedAt: new Date() } });
+      throw error;
+    }
+  };
+
+  return { document, upsert };
+}
+
+/**
+ * Re-runs every loader in the background. Marks them SYNCING first so the page shows the work at once; a loader
+ * that fails is marked ERROR with the reason.
+ */
+export async function startRefresh(workspaceId: string, storeId: string, background: BackgroundRunner): Promise<{ started: number }> {
+  await getDocumentStore(workspaceId, storeId);
+  const { documents } = await collections();
+  const loaders = await documents.find({ workspaceId, storeId }, { projection: { id: 1 } }).toArray();
+  if (!loaders.length) return { started: 0 };
+  for (const loader of loaders) await documents.updateOne({ workspaceId, storeId, id: loader.id }, { $set: { status: "SYNCING", updatedAt: new Date() }, $unset: { error: "" } });
+  background(async () => { await refreshDocumentStore(workspaceId, storeId).catch(() => undefined); });
+  return { started: loaders.length };
 }
 
 /** Compatibility wrapper for the original upload form. */
@@ -403,7 +449,10 @@ export async function refreshDocumentStore(workspaceId: string, storeId: string,
       const result = await processLoader(workspaceId, storeId, undefined, options, document.id, "refresh");
       for (const key of Object.keys(counts) as (keyof UpsertCounts)[]) counts[key] += result.counts[key];
     } catch (error) {
-      failures.push({ documentId: document.id, name: document.name, message: error instanceof AppError ? error.message : "Refresh failed" });
+      const message = error instanceof AppError ? error.message : "Refresh failed";
+      failures.push({ documentId: document.id, name: document.name, message });
+      // Reading the source can fail before the loader is marked; mark it here so the page shows why.
+      await documents.updateOne({ workspaceId, storeId, id: document.id }, { $set: { status: "ERROR", error: message, updatedAt: new Date() } });
     }
   }
   return { counts, failures };
@@ -411,7 +460,17 @@ export async function refreshDocumentStore(workspaceId: string, storeId: string,
 
 export async function listStoreDocuments(workspaceId: string, storeId: string): Promise<StoreDocument[]> {
   await getDocumentStore(workspaceId, storeId);
-  return (await collections()).documents.find({ workspaceId, storeId }, { projection: { _id: 0, "source.text": 0 } }).sort({ createdAt: -1 }).toArray();
+  const { documents } = await collections();
+  const list = await documents.find({ workspaceId, storeId }, { projection: { _id: 0, "source.text": 0 } }).sort({ createdAt: -1 }).toArray();
+  const now = Date.now();
+  for (const document of list) {
+    if (document.status === "SYNCING" && now - new Date(document.updatedAt ?? document.createdAt).getTime() > STALE_SYNC_MS) {
+      document.status = "ERROR";
+      document.error = STALE_SYNC_MESSAGE;
+      await documents.updateOne({ workspaceId, storeId, id: document.id, status: "SYNCING" }, { $set: { status: "ERROR", error: STALE_SYNC_MESSAGE } });
+    }
+  }
+  return list;
 }
 
 export async function deleteStoreDocument(workspaceId: string, storeId: string, documentId: string): Promise<void> {
