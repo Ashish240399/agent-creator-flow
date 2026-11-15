@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { CanvasNode } from "@/components/flow-nodes";
 import { CREDENTIAL_TYPES, HTTP_CREDENTIAL_PROVIDERS, MODEL_CATALOG, MODEL_PROVIDERS, modelProviderOf, type CredentialProvider } from "@/lib/agentflow/credential-types";
 import { BUILT_IN_TOOLS, mcpActionName } from "@/lib/agentflow/tool-names";
+import { FORM_FIELD_TYPES, MAX_FORM_FIELDS, type FormField } from "@/lib/agentflow/start-form";
 import {
   CONDITION_OPERATIONS,
   conditionRules,
@@ -272,6 +273,51 @@ function ConditionEditor({ config, onConfigChange, onRemapSourceHandles }: Pick<
   );
 }
 
+const FIELD_TYPE_LABELS: Record<FormField["type"], string> = { string: "Text", number: "Number", boolean: "Yes or no", options: "Choice" };
+
+/** The Start node's form fields. Stored raw so half-typed names and options survive while editing. */
+function FormFieldsEditor({ value, onChange }: { value: unknown; onChange: (fields: Record<string, unknown>[]) => void }) {
+  const fields = Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null) : [];
+  const update = (index: number, change: Record<string, unknown>) => onChange(fields.map((field, i) => (i === index ? { ...field, ...change } : field)));
+  return (
+    <div className="grid gap-2">
+      {fields.map((field, index) => {
+        const type = (FORM_FIELD_TYPES as readonly string[]).includes(String(field.type)) ? String(field.type) : "string";
+        const prefix = `form-field-${index}`;
+        return (
+          <div className="grid gap-2 rounded-md border p-2" key={index}>
+            <div className="grid grid-cols-2 gap-2">
+              <Input aria-label={`Field ${index + 1} label`} className="h-8 text-xs" maxLength={120} onChange={(event) => {
+                const label = event.target.value;
+                // Suggest a name from the label until the person types one.
+                const autoName = !field.name || field.name === slug(String(field.label ?? ""));
+                update(index, autoName ? { label, name: slug(label) } : { label });
+              }} placeholder="Label" value={String(field.label ?? "")} />
+              <Input aria-label={`Field ${index + 1} name`} className="h-8 font-mono text-xs" maxLength={40} onChange={(event) => update(index, { name: event.target.value })} placeholder="name" value={String(field.name ?? "")} />
+            </div>
+            <div className="flex items-center gap-2">
+              <Select onValueChange={(next) => update(index, { type: String(next ?? "string") })} value={type}>
+                <SelectTrigger aria-label={`Field ${index + 1} type`} className="h-8 flex-1 text-xs" id={`${prefix}-type`}><SelectValue>{(current: string) => FIELD_TYPE_LABELS[current as FormField["type"]] ?? current}</SelectValue></SelectTrigger>
+                <SelectContent>{FORM_FIELD_TYPES.map((item) => <SelectItem key={item} value={item}>{FIELD_TYPE_LABELS[item]}</SelectItem>)}</SelectContent>
+              </Select>
+              {type !== "boolean" && <label className="flex items-center gap-1.5 text-[11px]"><input checked={field.required === true} onChange={(event) => update(index, { required: event.target.checked })} type="checkbox" />Required</label>}
+              <Button aria-label={`Remove field ${index + 1}`} onClick={() => onChange(fields.filter((_, i) => i !== index))} size="icon-sm" type="button" variant="ghost"><Trash2 /></Button>
+            </div>
+            {type === "options" && <Input aria-label={`Field ${index + 1} options`} className="h-8 text-xs" onChange={(event) => update(index, { options: event.target.value.split(",") })} placeholder="Options, separated by commas" value={Array.isArray(field.options) ? field.options.join(",") : ""} />}
+          </div>
+        );
+      })}
+      <Button className="justify-self-start" disabled={fields.length >= MAX_FORM_FIELDS} onClick={() => onChange([...fields, { label: "", name: "", type: "string", required: false }])} size="sm" type="button" variant="outline"><Plus /> Add field</Button>
+    </div>
+  );
+}
+
+function slug(label: string): string {
+  const words = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+  const name = words.map((word, index) => (index ? word[0].toUpperCase() + word.slice(1) : word)).join("");
+  return /^[a-z]/.test(name) ? name.slice(0, 40) : "";
+}
+
 function ModelFields({ idPrefix, config, credentials, serverModelKeys, onConfigChange }: { idPrefix: string; config: Record<string, unknown>; credentials: NodeSettingsProps["credentials"]; serverModelKeys?: boolean; onConfigChange: NodeSettingsProps["onConfigChange"] }) {
   const provider = modelProviderOf(config);
   const catalog = MODEL_CATALOG[provider];
@@ -393,10 +439,28 @@ export function NodeSettings({ node, credentials, documentStores, tools, flows, 
   if (nodeType === "start") {
     return (
       <>
-        <div className="mx-4 mb-4 grid gap-1 rounded-lg border border-primary/15 bg-primary/[0.04] p-3 text-xs">
-          <strong className="font-semibold">Chat input</strong>
-          <span className="text-muted-foreground">The user&apos;s message is available as <code className="font-mono">{"{{ question }}"}</code>.</span>
-        </div>
+        <Field id="start-input-type" label="Starts with">
+          <Select onValueChange={(value) => onConfigChange("inputType", String(value ?? "chat"))} value={config.inputType === "form" ? "form" : "chat"}>
+            <SelectTrigger className="w-full" id="start-input-type"><SelectValue>{(value: string) => (value === "form" ? "A form" : "A chat message")}</SelectValue></SelectTrigger>
+            <SelectContent><SelectItem value="chat">A chat message</SelectItem><SelectItem value="form">A form</SelectItem></SelectContent>
+          </Select>
+        </Field>
+        {config.inputType === "form" ? <>
+          <Field id="start-form-title" label="Form title"><Input id="start-form-title" maxLength={120} onChange={(event) => onConfigChange("formTitle", event.target.value)} placeholder="Request a quote" value={text("formTitle")} /></Field>
+          <Field id="start-form-description" label="Description"><Textarea className="min-h-14 text-xs" id="start-form-description" maxLength={1000} onChange={(event) => onConfigChange("formDescription", event.target.value)} placeholder="Tell us a little about what you need." value={text("formDescription")} /></Field>
+          <SectionTitle>FORM FIELDS</SectionTitle>
+          <div className="grid gap-2 px-4 pb-4">
+            <FormFieldsEditor onChange={(fields) => onConfigChange("formFields", fields)} value={config.formFields} />
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              Later steps read answers as <code className="font-mono">{"{{ $form.name }}"}</code>; <code className="font-mono">{"{{ question }}"}</code> has every answer as &ldquo;Label: value&rdquo; lines. The test chat and the widget show the form; the API takes <code className="font-mono">form</code>.
+            </p>
+          </div>
+        </> : (
+          <div className="mx-4 mb-4 grid gap-1 rounded-lg border border-primary/15 bg-primary/[0.04] p-3 text-xs">
+            <strong className="font-semibold">Chat input</strong>
+            <span className="text-muted-foreground">The user&apos;s message is available as <code className="font-mono">{"{{ question }}"}</code>.</span>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-3 px-4 pb-4">
           <div className="grid gap-1">
             <Label htmlFor="start-ephemeral">Ephemeral memory</Label>

@@ -26,6 +26,7 @@ const requests = [];
 let allowPage = true;
 let iconUrl = "";
 let uploadsConfig;
+let startFormConfig;
 
 const sse = (res, frames) => {
   res.writeHead(200, { "Content-Type": "text/event-stream", "Access-Control-Allow-Origin": PAGE });
@@ -45,9 +46,10 @@ const api = createServer(async (req, res) => {
 
   if (req.url === `/api/v1/public-chatbotConfig/${FLOW}`) {
     if (!allowPage) return json(403, { message: "This site is not allowed to use this chat." });
-    return json(200, { title: "Support", welcomeMessage: "Hi! Ask me anything.", placeholder: "Ask about your order", starterPrompts: ["Where is my order?"], chatFeedback: true, primaryColor: "#0f766e", footerText: "Acme help centre", footerLink: "https://acme.example/help", showPoweredBy: true, launcherIconUrl: iconUrl, uploads: uploadsConfig });
+    return json(200, { title: "Support", welcomeMessage: "Hi! Ask me anything.", placeholder: "Ask about your order", starterPrompts: ["Where is my order?"], chatFeedback: true, primaryColor: "#0f766e", footerText: "Acme help centre", footerLink: "https://acme.example/help", showPoweredBy: true, launcherIconUrl: iconUrl, uploads: uploadsConfig, startForm: startFormConfig });
   }
   if (req.url === `/api/v1/prediction/${FLOW}`) {
+    if (body.form) return sse(res, [["token", { token: `Quote for ${body.form.company}, ${body.form.seats} seats` }], ["end", { text: "" }]]);
     if (body.question === "Suggest something") {
       return sse(res, [["token", { token: "Here you go." }], ["metadata", { chatMessageId: "msg-3" }], ["followUpPrompts", ["How much is it?", "Can I return it?"]], ["end", { text: "" }]]);
     }
@@ -236,6 +238,33 @@ await check("follow-up prompts show under the latest answer and send when clicke
   await page.getByText("Five euros.").waitFor();
   assert.equal(requests.filter((request) => request.path === `/api/v1/prediction/${FLOW}`).at(-1).body.question, "How much is it?");
   assert.equal(await group.count(), 0, "suggestions go once a newer answer arrives");
+});
+
+await check("a flow that starts with a form shows the form, checks it and sends typed answers", async (page) => {
+  startFormConfig = { title: "Get a quote", description: "", fields: [
+    { name: "company", label: "Company", type: "string", required: true },
+    { name: "seats", label: "Seats", type: "number" },
+    { name: "plan", label: "Plan", type: "options", options: ["Basic", "Pro"] },
+    { name: "trial", label: "Trial", type: "boolean" },
+  ] };
+  await open(page);
+  const form = page.getByRole("form", { name: "Form" });
+  await form.getByText("Get a quote").waitFor();
+  assert.equal(await page.getByRole("textbox", { name: "Message" }).isVisible(), false, "the message box is hidden");
+  assert.equal(await page.getByRole("button", { name: "Where is my order?" }).count(), 0, "no starter prompts");
+  await form.getByRole("button", { name: "Submit" }).click();
+  await form.getByText("Fill in Company").waitFor();
+  await form.getByLabel("Company *").fill("Acme");
+  await form.getByLabel("Seats").fill("12");
+  await form.getByLabel("Plan").selectOption("Pro");
+  await form.getByLabel("Trial").check();
+  await form.getByRole("button", { name: "Submit" }).click();
+  await page.getByText("Quote for Acme, 12 seats").waitFor();
+  const sent = requests.filter((request) => request.path === `/api/v1/prediction/${FLOW}`).at(-1).body;
+  assert.deepEqual(sent.form, { company: "Acme", seats: 12, plan: "Pro", trial: true });
+  assert.equal(sent.question, undefined);
+  await page.getByText("Company: Acme").waitFor();
+  startFormConfig = undefined;
 });
 
 await check("a page the flow does not allow sees the refusal message", async (page) => {

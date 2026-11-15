@@ -8,6 +8,7 @@ import { z } from "zod";
 import { applyOverrides } from "@/lib/agentflow/flow-config";
 import { runAgentflow, type AgentflowEvent, type ChatHistoryItem, type HumanInput, type NodeStatus, type PendingAction, type ResumeCheckpoint } from "@/lib/agentflow/engine";
 import { generateFollowUps } from "@/lib/agentflow/follow-ups";
+import { checkFormValues, formQuestion, formValuesSchema, FormError, startFormOf, type FormValues } from "@/lib/agentflow/start-form";
 import type { FlowDefinition } from "@/lib/agentflow/types";
 import { attachmentText, checkUploads, questionWithoutAttachments, uploadCapabilities, uploadsSchema, UploadError, type ChatImage, type UploadSummary } from "@/lib/agentflow/uploads";
 import { addChatMessage, loadSessionHistory } from "@/lib/server/chat-messages";
@@ -52,10 +53,12 @@ export const predictionRequestSchema = z.object({
   humanInput: humanInputSchema.optional(),
   /** Images for vision models and documents read into the prompt. See src/lib/agentflow/uploads.ts. */
   uploads: uploadsSchema.optional(),
+  /** Answers for a flow whose Start node takes a form, by field name. */
+  form: formValuesSchema.optional(),
 }).superRefine((value, context) => {
   if (value.humanInput && !value.chatId) context.addIssue({ code: "custom", path: ["chatId"], message: "Send the chatId of the paused run with humanInput" });
   if (value.humanInput && value.uploads?.length) context.addIssue({ code: "custom", path: ["uploads"], message: "Uploads can't be sent with humanInput" });
-  if (!value.humanInput && !value.question) context.addIssue({ code: "custom", path: ["question"], message: "Send a question" });
+  if (!value.humanInput && !value.question && !value.form) context.addIssue({ code: "custom", path: ["question"], message: "Send a question" });
 });
 
 export type PredictionRequest = z.infer<typeof predictionRequestSchema>;
@@ -157,6 +160,7 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
   let resume: ResumeCheckpoint | undefined;
   let userContent: string;
   let uploads: ReadUploads = { images: [], text: "", summaries: [] };
+  let form: FormValues | undefined;
 
   if (input.humanInput) {
     // Continue a paused run with the flow exactly as it ran, even if it was edited since.
@@ -168,6 +172,7 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
     sessionId = waiting.sessionId;
     executionId = waiting.id;
     resume = waiting.resume.checkpoint;
+    form = waiting.resume.form;
     history = await loadSessionHistory(workspaceId, flowId, sessionId);
     userContent = answerLabel(waiting.resume.checkpoint.action, input.humanInput);
   } else {
@@ -175,7 +180,21 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
     const overrides = applyOverrides(flow.flowData, input.overrideConfig, access.config, access.internal);
     flowData = overrides.flowData;
     uploads = await readUploads(input, flowData, access);
-    userContent = input.question!;
+    const startForm = startFormOf(flowData);
+    if (startForm) {
+      // A form flow starts from its answers; they also become the question, so memory and history read well.
+      if (!input.form) throw new AppError("This flow starts with a form. Send its answers as form.", 400);
+      try {
+        form = checkFormValues(startForm, input.form);
+      } catch (error) {
+        if (error instanceof FormError) throw new AppError(error.message, 400);
+        throw error;
+      }
+      userContent = formQuestion(startForm, form) || input.question || "Form submitted";
+    } else {
+      if (!input.question) throw new AppError("Send a question", 400);
+      userContent = input.question;
+    }
     // Steps read documents' text as part of the question, also after a pause.
     question = userContent + uploads.text;
     varOverrides = overrides.vars;
@@ -249,6 +268,7 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
         history,
         startState,
         images: uploads.images,
+        form,
         credentials: resources.credentials,
         vars,
         toolActions: resources.toolActions,
@@ -270,7 +290,7 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
         : [];
 
       if (result.action && result.checkpoint) {
-        await pauseExecution(workspaceId, executionId, result.action, { checkpoint: result.checkpoint, flowData, question, varOverrides, chatType });
+        await pauseExecution(workspaceId, executionId, result.action, { checkpoint: result.checkpoint, flowData, question, varOverrides, chatType, ...(form ? { form } : {}) });
       }
       const answer = await addChatMessage({
         ...base,

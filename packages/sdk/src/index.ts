@@ -48,6 +48,8 @@ export type PredictionRequest = {
   history?: { role: "user" | "assistant"; content: string }[];
   /** Answers a run that paused for human input (the previous response had `action`). */
   humanInput?: HumanInput;
+  /** Answers for a flow whose Start node takes a form, by field name. Send instead of `question`. */
+  form?: Record<string, string | number | boolean>;
   /** Images and documents for this message. Build them with `fileUpload` or `imageUrl`. */
   uploads?: Upload[];
   signal?: AbortSignal;
@@ -215,7 +217,7 @@ export class AgentCreatorClient {
   async createPrediction(request: PredictionRequest & { streaming?: boolean }): Promise<PredictionResponse | AsyncGenerator<PredictionEvent>> {
     const { flowId, signal, streaming, ...rest } = request;
     if (!flowId) throw new TypeError("createPrediction needs a flowId");
-    if (!rest.question && !rest.humanInput) throw new TypeError("createPrediction needs a question, or humanInput to continue a paused run");
+    if (!rest.question && !rest.humanInput && !rest.form) throw new TypeError("createPrediction needs a question (or form answers), or humanInput to continue a paused run");
     if (rest.humanInput && !rest.chatId) throw new TypeError("humanInput needs the chatId of the paused run");
     const response = await this.request(`/api/v1/prediction/${encodeURIComponent(flowId)}`, {
       method: "POST",

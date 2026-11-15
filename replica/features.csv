@@ -15,7 +15,7 @@ Export a flow as JSON without credential IDs,flows,must,yes,yes,credentialId str
 Import a flow from a JSON file,flows,must,yes,partial,our export format or a bare graph; Flowise's own JSON needs a node-type mapping (phase 5)
 Flow categories or tags,flows,could,yes,no,
 Start node with chat input,agentflow nodes,must,yes,yes,
-Start node with form input,agentflow nodes,should,yes,no,
+Start node with form input,agentflow nodes,should,yes,yes,"text, number, choice and yes-or-no fields; {{ $form.name }}; test chat, widget and API form; answers kept across a pause"
 LLM node with structured output,agentflow nodes,must,yes,yes,
 Agent node with tools and knowledge,agentflow nodes,must,yes,yes,
 Tool Retriever HTTP nodes,agentflow nodes,must,yes,yes,

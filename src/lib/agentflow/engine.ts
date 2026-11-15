@@ -140,6 +140,8 @@ export type RunAgentflowOptions = {
   history: ChatHistoryItem[];
   /** Initial state additions from overrideConfig.startState, applied to declared keys only. */
   startState?: Record<string, string>;
+  /** Answers to the Start node's form, read as {{ $form.name }}. */
+  form?: Record<string, string | number | boolean>;
   /** Images sent with this message. Agent and LLM nodes with "Accept image uploads" on see them. */
   images?: ChatImage[];
   /** Workspace variables resolved by the server before execution. */
@@ -196,6 +198,7 @@ type RunContext = {
   question: string;
   history: ChatHistoryItem[];
   images: ChatImage[];
+  form: Record<string, string | number | boolean>;
   state: Record<string, string>;
   vars: Record<string, string>;
   credentials: Record<string, EngineCredential>;
@@ -252,6 +255,11 @@ export function resolveVariables(template: string, ctx: RunContext, previousOutp
     if (key === "$flow.sessionId") return ctx.sessionId;
     if (key === "$flow.chatId") return ctx.chatId;
     if (key === "$flow.chatflowId") return ctx.flowId;
+    if (key === "$form") return ctx.form ? JSON.stringify(ctx.form) : match;
+    if (key.startsWith("$form.")) {
+      const name = key.slice("$form.".length);
+      return ctx.form && Object.hasOwn(ctx.form, name) ? stringify(ctx.form[name]) : ctx.form ? "" : match;
+    }
     if (key.startsWith("$vars.")) {
       const variableName = key.slice("$vars.".length);
       return Object.hasOwn(ctx.vars, variableName) ? ctx.vars[variableName] : match;
@@ -648,6 +656,7 @@ export async function runAgentflow(options: RunAgentflowOptions): Promise<RunRes
     question: options.question,
     history: startConfig.ephemeralMemory === true ? [] : options.history,
     images: options.images ?? [],
+    form: options.form ?? {},
     state,
     vars: options.vars ?? {},
     credentials: options.credentials ?? {},
@@ -844,6 +853,7 @@ export async function runAgentflow(options: RunAgentflowOptions): Promise<RunRes
         ...inputs,
         $input: previousOutput,
         $vars: ctx.vars,
+        $form: { ...ctx.form },
         $flow: { state: { ...ctx.state }, sessionId: ctx.sessionId, chatId: ctx.chatId, chatflowId: ctx.flowId, input: ctx.question },
         ...(ctx.iteration ? { $iteration: { item: ctx.iteration.item, index: ctx.iteration.index } } : {}),
       });

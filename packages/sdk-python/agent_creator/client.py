@@ -143,14 +143,15 @@ class AgentCreatorClient:
         human_input: Optional[Dict[str, Any]] = None,
         streaming: bool = False,
         uploads: Optional[List[Dict[str, str]]] = None,
+        form: Optional[Dict[str, Any]] = None,
     ) -> Union[Dict[str, Any], Iterator[Event]]:
         """Runs a flow. Returns the full answer, or with streaming=True an iterator of events
         (token, agentFlowEvent, sourceDocuments, action, end, ...). Send human_input with the paused
         run's chat_id to answer a run that stopped for approval."""
         if not flow_id:
             raise ValueError("create_prediction needs a flow_id")
-        if not question and not human_input:
-            raise ValueError("create_prediction needs a question, or human_input to continue a paused run")
+        if not question and not human_input and not form:
+            raise ValueError("create_prediction needs a question (or form answers), or human_input to continue a paused run")
         if human_input and not chat_id:
             raise ValueError("human_input needs the chat_id of the paused run")
         body: Dict[str, Any] = {}
@@ -166,6 +167,8 @@ class AgentCreatorClient:
             body["humanInput"] = human_input
         if uploads:
             body["uploads"] = uploads
+        if form:
+            body["form"] = form
         body["streaming"] = streaming
         path = f"/api/v1/prediction/{urllib.parse.quote(flow_id, safe='')}"
         if not streaming:

@@ -1,3 +1,4 @@
+import { startFormOf } from "@/lib/agentflow/start-form";
 import { uploadCapabilities } from "@/lib/agentflow/uploads";
 import { errorResponse } from "@/lib/server/errors";
 import { authorizeFlowRequest, FlowAccessError, preflightResponse, withHeaders } from "@/lib/server/flow-access";
@@ -33,6 +34,8 @@ export async function GET(request: Request, { params }: Context) {
       starterPrompts,
       chatFeedback,
       uploads: uploadCapabilities(access.flow.flowData, access.config.fileUpload),
+      /** Set when the flow starts with a form instead of a chat message. */
+      startForm: startFormOf(access.flow.flowData),
     }, { headers: { ...corsHeaders, "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof FlowAccessError) return withHeaders(errorResponse(error), error.headers);

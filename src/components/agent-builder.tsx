@@ -77,6 +77,8 @@ import { cn } from "@/lib/utils";
 import { collectFlowIssues, keyValueList, nodeConfig, type FlowIssue } from "@/lib/agentflow/nodes";
 import type { FlowDefinition } from "@/lib/agentflow/types";
 import { uploadCapabilities } from "@/lib/agentflow/uploads";
+import { formDefinitionIssues, formQuestion, startFormOf, type FormValues } from "@/lib/agentflow/start-form";
+import { StartFormView } from "@/components/start-form-view";
 import { acceptAttribute, addPendingUploads, canUpload, formatBytes, type PendingUpload } from "@/lib/upload-client";
 
 type FlowSummary = { id: string; name: string; updatedAt?: string };
@@ -354,6 +356,10 @@ export function AgentBuilder() {
 
   const issues = useMemo<FlowIssue[]>(() => collectFlowIssues(flowDataFor(nodes, edges, viewport), { requireCredentials: Boolean(user) && !serverModelKeys }), [nodes, edges, viewport, user, serverModelKeys]);
   const blockingIssues = issues.filter((issue) => issue.severity === "error");
+  const startForm = useMemo(() => {
+    const form = startFormOf(flowDataFor(nodes, edges, viewport));
+    return form && !formDefinitionIssues(form).length ? form : null;
+  }, [nodes, edges, viewport]);
   const capabilities = useMemo(
     () => uploadCapabilities(flowDataFor(nodes, edges, viewport), flowConfig.fileUpload ?? DEFAULT_FLOW_CONFIG.fileUpload),
     [nodes, edges, viewport, flowConfig.fileUpload],
@@ -717,6 +723,17 @@ export function AgentBuilder() {
       question,
       uploads.map((item) => ({ name: item.upload.name, preview: item.preview })),
     );
+  };
+
+  /** Starts a run from the Start node's form. */
+  const submitForm = async (values: FormValues, summary: string) => {
+    if (chatBusy) return;
+    if (!user) { setAuthOpen(true); return; }
+    if (blockingIssues.length) { setChecklistOpen(true); return; }
+    setChatBusy(true);
+    const savedFlowId = await saveFlow();
+    if (!savedFlowId) { setChatBusy(false); return; }
+    await streamAnswer(savedFlowId, { form: values }, summary || "Form submitted");
   };
 
   const attachFiles = async (files: File[]) => {
@@ -1161,14 +1178,14 @@ export function AgentBuilder() {
                     <p className="mx-auto mt-2 mb-5 max-w-[280px] text-xs leading-relaxed text-muted-foreground">
                       Send a message to see how your flow responds. Your conversation stays private.
                     </p>
-                    <p className="mb-2 text-left text-[10px] font-semibold tracking-[0.12em] text-muted-foreground">TRY ASKING</p>
+                    {!startForm && <><p className="mb-2 text-left text-[10px] font-semibold tracking-[0.12em] text-muted-foreground">TRY ASKING</p>
                     <div className="grid gap-2">
                       {(flowConfig.starterPrompts.length ? flowConfig.starterPrompts : ["How can I get started?", "I need help with an order"]).map((prompt) => (
                         <Button className="h-auto justify-between whitespace-normal px-3 py-2.5 text-left text-xs" key={prompt} onClick={() => setDraft(prompt)} type="button" variant="outline">
                           {prompt} <ArrowRight aria-hidden="true" />
                         </Button>
                       ))}
-                    </div>
+                    </div></>}
                   </div>
                 ) : (
                   messages.map((message) => (
@@ -1234,6 +1251,13 @@ export function AgentBuilder() {
                 )}
                 <div ref={chatEndRef} />
               </div>
+              {startForm ? (
+                <StartFormView
+                  disabled={chatBusy || messages.some((message) => message.action && !message.answered)}
+                  form={startForm}
+                  onSubmit={(values) => void submitForm(values, formQuestion(startForm, values))}
+                />
+              ) : (
               <form
                 className="mx-3 mb-2 rounded-xl border bg-card p-3 shadow-sm focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/15"
                 onDragOver={(event) => { if (canUpload(capabilities) && event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
@@ -1317,6 +1341,7 @@ export function AgentBuilder() {
                   )}
                 </div>
               </form>
+              )}
               <div className="flex items-center justify-center gap-1.5 px-2 pb-3 text-center text-[10px] text-muted-foreground">
                 <ShieldCheck aria-hidden="true" className="size-3.5 text-primary" />
                 {serverModelKeys ? "Nodes without a key use the server's model key" : "Responses use your own model API keys"}

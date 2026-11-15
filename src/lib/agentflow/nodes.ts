@@ -1,6 +1,7 @@
 // Shared by the canvas and the execution engine. No server-only imports here.
 
 import type { FlowDefinition, FlowEdge, FlowNode } from "@/lib/agentflow/types";
+import { formDefinitionIssues, formFields } from "@/lib/agentflow/start-form";
 
 export type NodeKind = "start" | "agent" | "llm" | "condition" | "conditionAgent" | "loop" | "executeFlow" | "directReply" | "customFunction" | "retriever" | "tool" | "http" | "iteration" | "humanInput" | "stickyNote";
 
@@ -311,6 +312,10 @@ export function collectFlowIssues(flow: Pick<FlowDefinition, "nodes" | "edges">,
 
     if (starts[0] && !reachable.has(node.id)) {
       issues.push({ nodeId: node.id, severity: "warning", message: `${name} is not connected to the Start node and will never run.` });
+    }
+
+    if (kind === "start" && config.inputType === "form") {
+      for (const message of formDefinitionIssues({ title: "", description: "", fields: formFields(config.formFields) })) issues.push({ nodeId: node.id, severity: "error", message });
     }
 
     if (kind === "start" && outgoingEdges(edges, node.id).length === 0) {

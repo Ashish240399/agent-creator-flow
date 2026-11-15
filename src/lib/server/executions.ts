@@ -14,6 +14,8 @@ export type ExecutionResumeData = {
   question: string;
   /** Variable overrides the caller was allowed to send with the first request. */
   varOverrides: Record<string, string>;
+  /** Answers to the Start node's form, so steps after the pause can still read them. */
+  form?: Record<string, string | number | boolean>;
   chatType: "INTERNAL" | "EXTERNAL";
 };
 

@@ -697,6 +697,10 @@
     ".md-table{position:relative;max-width:100%;overflow-x:auto;border:1px solid var(--as-border);border-radius:8px}",
     ".md table{border-collapse:collapse;width:100%;font-size:13px}.md th,.md td{padding:4px 8px;text-align:left;vertical-align:top}",
     ".md thead{background:rgba(127,127,127,.1)}.md tbody tr{border-top:1px solid var(--as-border)}",
+    ".start-form{display:grid;gap:10px;padding:12px;border-top:1px solid var(--as-border);max-height:60%;overflow-y:auto}.start-form[hidden],.composer[hidden]{display:none}",
+    ".form-title{font-weight:600;font-size:15px}.form-field{display:grid;gap:4px;font-size:13px}.form-check{display:flex;gap:8px;align-items:center;font-size:13px}",
+    ".form-field input,.form-field select{padding:8px 10px;border-radius:8px;border:1px solid var(--as-border);background:var(--as-bg);color:var(--as-text);font:inherit;font-size:14px}",
+    ".start-form .btn{justify-self:end}",
     ".follow-ups{display:flex;flex-wrap:wrap;gap:6px}.follow-ups .starter{padding:6px 10px;font-size:12px}",
     ".meta{display:grid;gap:6px;max-width:85%;margin-top:6px}",
     ".sources{font-size:12px;color:var(--as-muted)}",
@@ -839,7 +843,8 @@
           footerLink: httpsUrl(body.footerLink),
           showPoweredBy: body.showPoweredBy !== false,
           launcherIconUrl: httpsUrl(body.launcherIconUrl),
-          uploads: readUploads(body.uploads)
+          uploads: readUploads(body.uploads),
+          startForm: readStartForm(body.startForm)
         };
         self.settingsLoaded = true;
         self.applyTheme();
@@ -865,6 +870,86 @@
     };
     return result.images.enabled || result.files.enabled ? result : null;
   }
+
+  /** The Start node's form, from the config endpoint, or null for a chat flow. */
+  function readStartForm(value) {
+    if (!value || typeof value !== "object" || !Array.isArray(value.fields) || !value.fields.length) return null;
+    return {
+      title: typeof value.title === "string" ? value.title : "",
+      description: typeof value.description === "string" ? value.description : "",
+      fields: value.fields.filter(function (field) { return field && typeof field.name === "string"; }).map(function (field) {
+        return {
+          name: field.name,
+          label: typeof field.label === "string" && field.label ? field.label : field.name,
+          type: ["string", "number", "boolean", "options"].indexOf(field.type) >= 0 ? field.type : "string",
+          required: field.required === true,
+          options: Array.isArray(field.options) ? field.options.filter(function (option) { return typeof option === "string"; }) : []
+        };
+      })
+    };
+  }
+
+  /** Shows the form instead of the message box when the flow starts with a form. */
+  AgentStudioChatbot.prototype.renderStartForm = function () {
+    var self = this;
+    var form = this.settings.startForm;
+    var box = this.formBox;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    box.hidden = !form;
+    this.composer.hidden = !!form;
+    if (!form) return;
+    var inputs = {};
+    if (form.title) box.appendChild(el("div", { class: "form-title", text: form.title }));
+    if (form.description) box.appendChild(el("p", { class: "welcome", text: form.description }));
+    form.fields.forEach(function (field) {
+      var id = "as-form-" + field.name;
+      var label = field.label + (field.required && field.type !== "boolean" ? " *" : "");
+      var input;
+      if (field.type === "boolean") {
+        input = el("input", { type: "checkbox", id: id });
+        box.appendChild(el("label", { class: "form-check", for: id }, [input, el("span", { text: field.label })]));
+      } else {
+        if (field.type === "options") {
+          input = el("select", { id: id }, [el("option", { value: "", text: "Choose…" })].concat(field.options.map(function (option) { return el("option", { value: option, text: option }); })));
+        } else {
+          input = el("input", { id: id, type: field.type === "number" ? "number" : "text", maxlength: "10000" });
+        }
+        box.appendChild(el("label", { class: "form-field", for: id }, [el("span", { text: label }), input]));
+      }
+      inputs[field.name] = input;
+    });
+    var error = el("p", { class: "upload-error", role: "alert", hidden: "" });
+    box.appendChild(error);
+    box.appendChild(el("button", { class: "btn primary", type: "submit", text: "Submit" }));
+    box.onsubmit = function (event) {
+      event.preventDefault();
+      if (self.busy || self.waitingAction()) return;
+      var values = {};
+      var lines = [];
+      for (var i = 0; i < form.fields.length; i += 1) {
+        var field = form.fields[i];
+        var input = inputs[field.name];
+        var value;
+        if (field.type === "boolean") value = input.checked;
+        else {
+          var text = String(input.value || "").trim();
+          if (!text) {
+            if (field.required) { error.textContent = "Fill in " + field.label; error.hidden = false; input.focus(); return; }
+            continue;
+          }
+          value = field.type === "number" ? Number(text) : text;
+          if (field.type === "number" && !isFinite(value)) { error.textContent = field.label + " must be a number"; error.hidden = false; input.focus(); return; }
+        }
+        values[field.name] = value;
+        lines.push(field.label + ": " + (value === true ? "Yes" : value === false ? "No" : value));
+      }
+      error.hidden = true;
+      var body = { form: values, streaming: true, chatId: self.chatId };
+      if (self.opts.overrideConfig) body.overrideConfig = self.opts.overrideConfig;
+      self.stream(body, lines.join("\n") || "Form submitted");
+      self.renderStartForm();
+    };
+  };
 
   function extensionOf(name) {
     var match = /\.([a-z0-9]+)$/i.exec(name || "");
@@ -949,6 +1034,7 @@
     this.titleNode.textContent = this.opts.theme.title || this.settings.title;
     this.input.placeholder = this.opts.theme.placeholder || this.settings.placeholder;
     this.applyUploads();
+    this.renderStartForm();
     this.renderFooter();
     if (this.launcher && this.panel.hidden) this.setLauncherIcon(false);
   };
@@ -1017,7 +1103,8 @@
       this.log,
       this.chips,
       this.uploadError,
-      el("div", { class: "composer" }, [this.attachButton, this.fileInput, this.input, this.sendButton]),
+      this.formBox = el("form", { class: "start-form", hidden: "", "aria-label": "Form" }),
+      this.composer = el("div", { class: "composer" }, [this.attachButton, this.fileInput, this.input, this.sendButton]),
       this.footer = el("div", { class: "footer" })
     ]);
     this.footer.hidden = true;
@@ -1109,7 +1196,7 @@
       var welcome = this.opts.theme.welcomeMessage || this.settings.welcomeMessage;
       if (welcome) log.appendChild(el("p", { class: "welcome", text: welcome }));
       var prompts = this.opts.starterPrompts || this.settings.starterPrompts;
-      if (prompts.length) {
+      if (prompts.length && !this.settings.startForm) {
         log.appendChild(el("div", { class: "starters" }, prompts.slice(0, 10).map(function (prompt) {
           return el("button", { class: "starter", type: "button", text: prompt, onclick: function () { self.send(prompt); } });
         })));
