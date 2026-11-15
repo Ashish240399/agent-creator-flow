@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, BookmarkPlus, Bot, Copy, Download, LayoutGrid, LayoutTemplate, List, LoaderCircle, MessagesSquare, Pencil, Plus, Search, Trash2, Upload, Workflow, X } from "lucide-react";
+import { ArrowLeft, BookmarkPlus, Bot, Copy, Download, LayoutGrid, LayoutTemplate, List, LoaderCircle, MessagesSquare, Pencil, Plus, Search, Tag, Trash2, Upload, Workflow, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -10,6 +10,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { categoryCounts, hasCategory, MAX_CATEGORIES, normalizeCategories, parseCategoryInput } from "@/lib/agentflow/flow-categories";
 import { cn } from "@/lib/utils";
 
 type FlowSummary = {
@@ -17,6 +18,7 @@ type FlowSummary = {
   name: string;
   kind?: "agentflow" | "assistant";
   description?: string;
+  categories?: string[];
   updatedAt: string;
   flowData?: { nodes?: { data?: { nodeType?: string } }[] };
 };
@@ -29,6 +31,7 @@ const NODE_LABELS: Record<string, string> = {
   tool: "Tool", http: "HTTP", iteration: "Iteration", humanInput: "Human Input",
 };
 const VIEW_STORAGE_KEY = "agent-creator.flows.view";
+const CATEGORY_STORAGE_KEY = "agent-creator.flows.category";
 const MAX_NAME = 80;
 
 async function requestJson(url: string, init?: RequestInit) {
@@ -79,12 +82,16 @@ export function FlowsManager() {
   const [savingTemplate, setSavingTemplate] = useState<FlowSummary | null>(null);
   const [savedTemplate, setSavedTemplate] = useState("");
   const [importing, setImporting] = useState(false);
+  const [category, setCategory] = useState("");
+  const [tagging, setTagging] = useState<FlowSummary | null>(null);
+  const [tagValue, setTagValue] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(VIEW_STORAGE_KEY);
       if (saved === "cards" || saved === "table") setView(saved);
+      setCategory(window.localStorage.getItem(CATEGORY_STORAGE_KEY) ?? "");
     } catch { /* storage blocked: keep the default view */ }
   }, []);
 
@@ -92,6 +99,15 @@ export function FlowsManager() {
     setView(next);
     try { window.localStorage.setItem(VIEW_STORAGE_KEY, next); } catch { /* storage blocked */ }
   };
+
+  const chooseCategory = (next: string) => {
+    setCategory(next);
+    try { window.localStorage.setItem(CATEGORY_STORAGE_KEY, next); } catch { /* storage blocked */ }
+  };
+
+  const categories = useMemo(() => categoryCounts(flows ?? []), [flows]);
+  // A remembered category that no flow has any more (renamed, removed) no longer filters.
+  const activeCategory = categories.some((item) => item.name.toLowerCase() === category.toLowerCase()) ? category : "";
 
   const refresh = useCallback(async () => {
     setLoadError("");
@@ -108,9 +124,10 @@ export function FlowsManager() {
   const visible = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!flows) return [];
-    if (!term) return flows;
-    return flows.filter((flow) => flow.name.toLowerCase().includes(term) || (flow.description ?? "").toLowerCase().includes(term));
-  }, [flows, query]);
+    const inCategory = activeCategory ? flows.filter((flow) => hasCategory(flow, activeCategory)) : flows;
+    if (!term) return inCategory;
+    return inCategory.filter((flow) => flow.name.toLowerCase().includes(term) || (flow.description ?? "").toLowerCase().includes(term) || (flow.categories ?? []).some((item) => item.toLowerCase().includes(term)));
+  }, [flows, query, activeCategory]);
 
   const act = async (id: string | null, work: () => Promise<void>) => {
     setBusyId(id); setError(""); setNotice(""); setSavedTemplate("");
@@ -150,6 +167,20 @@ export function FlowsManager() {
     void act(flow.id, async () => {
       await requestJson(`/api/flows/${encodeURIComponent(flow.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
       setRenaming(null);
+      await refresh();
+    });
+  };
+
+  const startTagging = (flow: FlowSummary) => { setTagging(flow); setTagValue((flow.categories ?? []).join(", ")); setError(""); };
+  const tagDraft = parseCategoryInput(tagValue);
+  const addSuggestion = (label: string) => setTagValue(normalizeCategories([...tagDraft, label]).join(", "));
+  const submitTags = (event: FormEvent) => {
+    event.preventDefault();
+    const flow = tagging;
+    if (!flow) return;
+    void act(flow.id, async () => {
+      await requestJson(`/api/flows/${encodeURIComponent(flow.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ categories: tagDraft }) });
+      setTagging(null);
       await refresh();
     });
   };
@@ -230,7 +261,15 @@ export function FlowsManager() {
         <Button aria-label="Show as cards" aria-pressed={view === "cards"} className={cn(view === "cards" && "bg-accent")} onClick={() => chooseView("cards")} size="icon-sm" type="button" variant="ghost"><LayoutGrid aria-hidden="true" /></Button>
         <Button aria-label="Show as table" aria-pressed={view === "table"} className={cn(view === "table" && "bg-accent")} onClick={() => chooseView("table")} size="icon-sm" type="button" variant="ghost"><List aria-hidden="true" /></Button>
       </div>
-      {flows && flows.length > 0 && <p aria-live="polite" className="text-sm text-muted-foreground">{query.trim() ? `${visible.length} of ${flows.length}` : `${flows.length} ${flows.length === 1 ? "flow" : "flows"}`}</p>}
+      {flows && flows.length > 0 && <p aria-live="polite" className="text-sm text-muted-foreground">{query.trim() || activeCategory ? `${visible.length} of ${flows.length}` : `${flows.length} ${flows.length === 1 ? "flow" : "flows"}`}</p>}
+    </div>}
+
+    {!signedOut && !loadError && categories.length > 0 && <div aria-label="Filter by category" className="flex flex-wrap gap-1.5" role="group">
+      <Button aria-pressed={!activeCategory} className={cn("h-7 rounded-full px-3 text-xs", !activeCategory && "bg-accent")} onClick={() => chooseCategory("")} size="sm" type="button" variant="outline">All</Button>
+      {categories.map((item) => {
+        const active = activeCategory.toLowerCase() === item.name.toLowerCase();
+        return <Button aria-pressed={active} className={cn("h-7 max-w-full rounded-full px-3 text-xs", active && "border-primary bg-primary/10 text-primary")} key={item.name} onClick={() => chooseCategory(active ? "" : item.name)} size="sm" type="button" variant="outline"><Tag aria-hidden="true" className="size-3" /><span className="truncate">{item.name}</span><span className="tabular-nums text-muted-foreground">{item.count}</span></Button>;
+      })}
     </div>}
 
     {loading && <div aria-busy="true" aria-label="Loading flows" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -245,8 +284,8 @@ export function FlowsManager() {
     </section>}
 
     {noMatch && <section className="rounded-xl border border-dashed p-8 text-center">
-      <h2 className="font-semibold">Nothing matches &ldquo;{query.trim()}&rdquo;</h2>
-      <Button className="mt-3" onClick={() => setQuery("")} type="button" variant="outline">Clear search</Button>
+      <h2 className="font-semibold">{query.trim() ? <>Nothing matches &ldquo;{query.trim()}&rdquo;{activeCategory && <> in {activeCategory}</>}</> : <>No flows in {activeCategory}</>}</h2>
+      <Button className="mt-3" onClick={() => { setQuery(""); chooseCategory(""); }} type="button" variant="outline">Show all flows</Button>
     </section>}
 
     {visible.length > 0 && view === "cards" && <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -259,26 +298,28 @@ export function FlowsManager() {
           </div>
         </div>
         {flow.description && <p className="mt-2 line-clamp-2 text-sm text-muted-foreground">{flow.description}</p>}
+        <CategoryBadges flow={flow} />
         <NodeBadges flow={flow} />
         <div className="mt-auto flex items-center justify-between gap-2 pt-3">
           <span className="truncate text-xs text-muted-foreground">Updated {formatUpdated(flow.updatedAt)}</span>
-          <RowActions busy={busyId === flow.id} flow={flow} onDelete={setDeleting} onDuplicate={duplicate} onExport={exportFlow} onRename={startRename} onSaveTemplate={(item) => { setError(""); setNotice(""); setSavedTemplate(""); setSavingTemplate(item); }} />
+          <RowActions busy={busyId === flow.id} flow={flow} onDelete={setDeleting} onDuplicate={duplicate} onExport={exportFlow} onRename={startRename} onTag={startTagging} onSaveTemplate={(item) => { setError(""); setNotice(""); setSavedTemplate(""); setSavingTemplate(item); }} />
         </div>
       </li>)}
     </ul>}
 
     {visible.length > 0 && view === "table" && <div className="relative overflow-x-auto rounded-xl border">
-      <table className="w-full min-w-[640px] text-sm">
+      <table className="w-full min-w-[760px] text-sm">
         <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
-          <tr><th className="px-4 py-2.5 font-medium" scope="col">Name</th><th className="px-4 py-2.5 font-medium" scope="col">Type</th><th className="px-4 py-2.5 font-medium" scope="col">Nodes</th><th className="px-4 py-2.5 font-medium" scope="col">Updated</th><th className="px-4 py-2.5 text-right font-medium" scope="col"><span className="sr-only">Actions</span></th></tr>
+          <tr><th className="px-4 py-2.5 font-medium" scope="col">Name</th><th className="px-4 py-2.5 font-medium" scope="col">Type</th><th className="px-4 py-2.5 font-medium" scope="col">Categories</th><th className="px-4 py-2.5 font-medium" scope="col">Nodes</th><th className="px-4 py-2.5 font-medium" scope="col">Updated</th><th className="px-4 py-2.5 text-right font-medium" scope="col"><span className="sr-only">Actions</span></th></tr>
         </thead>
         <tbody>
           {visible.map((flow) => <tr className="border-t" key={flow.id}>
             <td className="max-w-[280px] px-4 py-2.5"><Link className="block truncate font-medium hover:text-primary" href={openHref(flow)} title={flow.name}>{flow.name}</Link></td>
             <td className="px-4 py-2.5 text-muted-foreground">{flow.kind === "assistant" ? "Assistant" : "Agentflow"}</td>
+            <td className="max-w-[220px] px-4 py-2.5">{flow.categories?.length ? <CategoryBadges compact flow={flow} /> : <span className="text-muted-foreground">None</span>}</td>
             <td className="px-4 py-2.5"><NodeBadges compact flow={flow} /></td>
             <td className="px-4 py-2.5 whitespace-nowrap text-muted-foreground">{formatUpdated(flow.updatedAt)}</td>
-            <td className="px-4 py-2.5"><div className="flex justify-end"><RowActions busy={busyId === flow.id} flow={flow} onDelete={setDeleting} onDuplicate={duplicate} onExport={exportFlow} onRename={startRename} onSaveTemplate={(item) => { setError(""); setNotice(""); setSavedTemplate(""); setSavingTemplate(item); }} /></div></td>
+            <td className="px-4 py-2.5"><div className="flex justify-end"><RowActions busy={busyId === flow.id} flow={flow} onDelete={setDeleting} onDuplicate={duplicate} onExport={exportFlow} onRename={startRename} onTag={startTagging} onSaveTemplate={(item) => { setError(""); setNotice(""); setSavedTemplate(""); setSavingTemplate(item); }} /></div></td>
           </tr>)}
         </tbody>
       </table>
@@ -304,6 +345,32 @@ export function FlowsManager() {
       </DialogContent>
     </Dialog>
 
+    <Dialog onOpenChange={(open) => { if (!open) setTagging(null); }} open={Boolean(tagging)}>
+      <DialogContent>
+        <form className="grid gap-4" onSubmit={submitTags}>
+          <DialogHeader>
+            <DialogTitle>Categories for &ldquo;{tagging?.name}&rdquo;</DialogTitle>
+            <DialogDescription>Group flows and assistants so you can filter the list. Separate categories with commas, up to {MAX_CATEGORIES}.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-1.5">
+            <Label htmlFor="flow-categories">Categories</Label>
+            <Input autoFocus id="flow-categories" onChange={(event) => setTagValue(event.target.value)} placeholder="Support, Sales, Internal" value={tagValue} />
+            {tagDraft.length > 0 && <div className="flex flex-wrap gap-1">{tagDraft.map((item) => <Badge key={item} variant="outline">{item}</Badge>)}</div>}
+          </div>
+          {categories.some((item) => !hasCategory({ categories: tagDraft }, item.name)) && <div className="grid gap-1.5">
+            <p className="text-xs text-muted-foreground">Used on other flows</p>
+            <div className="flex flex-wrap gap-1">
+              {categories.filter((item) => !hasCategory({ categories: tagDraft }, item.name)).map((item) => <Button className="h-7 rounded-full px-2.5 text-xs" disabled={tagDraft.length >= MAX_CATEGORIES} key={item.name} onClick={() => addSuggestion(item.name)} size="sm" type="button" variant="outline"><Plus aria-hidden="true" className="size-3" />{item.name}</Button>)}
+            </div>
+          </div>}
+          <DialogFooter>
+            <Button onClick={() => setTagging(null)} type="button" variant="outline">Cancel</Button>
+            <Button disabled={busyId === tagging?.id} type="submit">{busyId === tagging?.id ? "Saving…" : "Save categories"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+
     <SaveTemplateDialog flow={savingTemplate} onOpenChange={(open) => { if (!open) setSavingTemplate(null); }} onSaved={(template) => setSavedTemplate(template.name)} open={Boolean(savingTemplate)} />
 
     <Dialog onOpenChange={(open) => { if (!open) setDeleting(null); }} open={Boolean(deleting)}>
@@ -321,6 +388,16 @@ export function FlowsManager() {
   </main>;
 }
 
+function CategoryBadges({ flow, compact = false }: { flow: FlowSummary; compact?: boolean }) {
+  const labels = flow.categories ?? [];
+  if (!labels.length) return null;
+  const shown = labels.slice(0, compact ? 2 : 4);
+  return <div className={cn("flex min-w-0 flex-wrap gap-1", !compact && "mt-2")}>
+    {shown.map((label) => <Badge className="max-w-full" key={label} variant="outline"><Tag aria-hidden="true" className="size-3" /><span className="truncate">{label}</span></Badge>)}
+    {labels.length > shown.length && <Badge title={labels.slice(shown.length).join(", ")} variant="outline">+{labels.length - shown.length}</Badge>}
+  </div>;
+}
+
 function NodeBadges({ flow, compact = false }: { flow: FlowSummary; compact?: boolean }) {
   const types = nodeTypes(flow);
   const shown = types.slice(0, compact ? 3 : 4);
@@ -335,17 +412,19 @@ type RowActionsProps = {
   flow: FlowSummary;
   busy: boolean;
   onRename: (flow: FlowSummary) => void;
+  onTag: (flow: FlowSummary) => void;
   onDuplicate: (flow: FlowSummary) => void;
   onExport: (flow: FlowSummary) => void;
   onDelete: (flow: FlowSummary) => void;
   onSaveTemplate: (flow: FlowSummary) => void;
 };
 
-function RowActions({ flow, busy, onRename, onDuplicate, onExport, onDelete, onSaveTemplate }: RowActionsProps) {
+function RowActions({ flow, busy, onRename, onTag, onDuplicate, onExport, onDelete, onSaveTemplate }: RowActionsProps) {
   if (busy) return <LoaderCircle aria-label={`Working on ${flow.name}`} className="size-4 animate-spin text-muted-foreground" />;
   return <div className="flex shrink-0 gap-0.5">
     <Link aria-label={`Conversations with ${flow.name}`} className={buttonVariants({ size: "icon-sm", variant: "ghost" })} href={`/workspace/flows/${encodeURIComponent(flow.id)}/messages`} title="Conversations"><MessagesSquare aria-hidden="true" /></Link>
     <Button aria-label={`Rename ${flow.name}`} onClick={() => onRename(flow)} size="icon-sm" title="Rename" type="button" variant="ghost"><Pencil aria-hidden="true" /></Button>
+    <Button aria-label={`Categories for ${flow.name}`} onClick={() => onTag(flow)} size="icon-sm" title="Categories" type="button" variant="ghost"><Tag aria-hidden="true" /></Button>
     <Button aria-label={`Duplicate ${flow.name}`} onClick={() => onDuplicate(flow)} size="icon-sm" title="Duplicate" type="button" variant="ghost"><Copy aria-hidden="true" /></Button>
     {flow.kind !== "assistant" && <Button aria-label={`Save ${flow.name} as a template`} onClick={() => onSaveTemplate(flow)} size="icon-sm" title="Save as template" type="button" variant="ghost"><BookmarkPlus aria-hidden="true" /></Button>}
     <Button aria-label={`Export ${flow.name} as JSON`} onClick={() => onExport(flow)} size="icon-sm" title="Export JSON" type="button" variant="ghost"><Download aria-hidden="true" /></Button>

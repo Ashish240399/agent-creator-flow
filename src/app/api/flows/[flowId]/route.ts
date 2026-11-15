@@ -1,4 +1,4 @@
-import { deleteFlow, flowInputSchema, getFlow, renameFlow, updateFlow } from "@/lib/server/flows";
+import { deleteFlow, flowInputSchema, getFlow, patchFlow, updateFlow } from "@/lib/server/flows";
 import { errorResponse } from "@/lib/server/errors";
 import { getSession, requirePermission } from "@/lib/server/session";
 
@@ -32,14 +32,14 @@ export async function PUT(request: Request, { params }: RouteContext) {
   }
 }
 
-/** Renames a flow without touching its graph (used by the Flows list). */
+/** Renames a flow or changes its categories without touching its graph (used by the Flows list). */
 export async function PATCH(request: Request, { params }: RouteContext) {
   try {
     const session = await getSession();
     if (!session) return Response.json({ error: "Authentication required" }, { status: 401 });
     requirePermission(session, "flows:write");
     const { flowId } = await params;
-    return Response.json({ flow: await renameFlow(session.workspaceId, flowId, await request.json()) });
+    return Response.json({ flow: await patchFlow(session.workspaceId, flowId, await request.json()) });
   } catch (error) {
     return errorResponse(error);
   }

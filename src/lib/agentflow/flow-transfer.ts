@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeCategories } from "@/lib/agentflow/flow-categories";
 import { FlowDefinitionSchema, type FlowDefinition, type FlowRecord } from "@/lib/agentflow/types";
 
 /** Identifies a file written by "Export JSON". Bump the version if the shape changes. */
@@ -15,6 +16,7 @@ export type FlowExport = {
   name: string;
   kind: "agentflow" | "assistant";
   description?: string;
+  categories?: string[];
   flowData: FlowDefinition;
 };
 
@@ -22,6 +24,7 @@ export type FlowImport = {
   name: string;
   kind: "agentflow" | "assistant";
   description?: string;
+  categories?: string[];
   flowData: FlowDefinition;
 };
 
@@ -45,7 +48,7 @@ export function stripCredentialReferences<T>(value: T): T {
 }
 
 /** The file "Export JSON" downloads. Deployment settings (API key, domains, rate limit) stay behind. */
-export function buildFlowExport(flow: Pick<FlowRecord, "name" | "kind" | "description" | "flowData">, now = new Date()): FlowExport {
+export function buildFlowExport(flow: Pick<FlowRecord, "name" | "kind" | "description" | "categories" | "flowData">, now = new Date()): FlowExport {
   return {
     format: FLOW_EXPORT_FORMAT,
     version: FLOW_EXPORT_VERSION,
@@ -53,6 +56,7 @@ export function buildFlowExport(flow: Pick<FlowRecord, "name" | "kind" | "descri
     name: flow.name,
     kind: flow.kind ?? "agentflow",
     ...(flow.description ? { description: flow.description } : {}),
+    ...(flow.categories?.length ? { categories: flow.categories } : {}),
     flowData: stripCredentialReferences(flow.flowData),
   };
 }
@@ -86,6 +90,7 @@ const exportFileSchema = z.object({
   name: z.string().optional(),
   kind: z.enum(["agentflow", "assistant"]).optional(),
   description: z.string().max(500).optional(),
+  categories: z.array(z.string()).max(50).optional().catch(undefined),
   flowData: z.unknown(),
 });
 
@@ -110,6 +115,7 @@ export function parseFlowImport(text: string, fallbackName = "Imported flow"): F
   let name = fallbackName;
   let kind: FlowImport["kind"] = "agentflow";
   let description: string | undefined;
+  let categories: string[] = [];
   let graph: unknown = raw;
 
   if ("format" in raw) {
@@ -119,6 +125,7 @@ export function parseFlowImport(text: string, fallbackName = "Imported flow"): F
     name = file.data.name?.trim() || fallbackName;
     kind = file.data.kind ?? "agentflow";
     description = file.data.description?.trim() || undefined;
+    categories = normalizeCategories(file.data.categories ?? []);
     graph = file.data.flowData;
   }
 
@@ -134,6 +141,7 @@ export function parseFlowImport(text: string, fallbackName = "Imported flow"): F
     name: clampFlowName(name) || clampFlowName(fallbackName) || "Imported flow",
     kind,
     ...(description ? { description: description.slice(0, 500) } : {}),
+    ...(categories.length ? { categories } : {}),
     flowData: stripCredentialReferences(parsed.data),
   };
 }

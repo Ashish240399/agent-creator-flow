@@ -40,6 +40,8 @@ export type FlowRecord = {
   /** "assistant" flows are made in the Assistant builder: a Start node and one Agent. */
   kind?: "agentflow" | "assistant";
   description?: string;
+  /** Labels for grouping in the Flows list; see src/lib/agentflow/flow-categories.ts. */
+  categories?: string[];
   flowData: FlowDefinition;
   /** Deployment settings; see src/lib/agentflow/flow-config.ts. */
   config?: Record<string, unknown>;
