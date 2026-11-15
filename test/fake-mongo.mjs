@@ -13,6 +13,7 @@ function matchValue(actual, expected) {
       if (op === "$gte") return actual >= value;
       if (op === "$lte") return actual <= value;
       if (op === "$lt") return actual < value;
+      if (op === "$nin") return !value.includes(actual);
       if (op === "$exists") return value ? actual !== undefined : actual === undefined;
       throw new Error(`fake-mongo: unsupported operator ${op}`);
     });
@@ -35,6 +36,7 @@ function valuesAt(doc, path) {
 
 function matches(doc, filter) {
   return Object.entries(filter).every(([key, value]) => {
+    if (key === "$or") return value.some((branch) => matches(doc, branch));
     if (!key.includes(".")) return matchValue(doc[key], value);
     return valuesAt(doc, key).some((item) => matchValue(item, value));
   });
@@ -69,10 +71,16 @@ function fakeCollection() {
     },
     async findOne(filter, options = {}) { const doc = docs.find((item) => matches(item, filter)); return doc ? project(doc, options.projection) : null; },
     async insertOne(doc) { docs.push(structuredClone(doc)); return { acknowledged: true }; },
-    async findOneAndUpdate(filter, update) {
-      const doc = docs.find((item) => matches(item, filter));
+    async findOneAndUpdate(filter, update, options = {}) {
+      let candidates = docs.filter((item) => matches(item, filter));
+      if (options.sort) {
+        const [[key, direction]] = Object.entries(options.sort);
+        candidates = [...candidates].sort((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * direction);
+      }
+      const doc = candidates[0];
       if (!doc) return null;
-      Object.assign(doc, update.$set);
+      Object.assign(doc, structuredClone(update.$set ?? {}));
+      for (const [key, value] of Object.entries(update.$inc ?? {})) doc[key] = (doc[key] ?? 0) + value;
       return structuredClone(doc);
     },
     async updateOne(filter, update, options = {}) {

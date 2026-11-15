@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { listStoreDocuments, processLoaderInBackground } from "@/lib/server/document-stores";
+import { runJobs } from "@/lib/server/job-handlers";
 import { readLoaderRequest } from "@/lib/server/loader-requests";
 import { errorJson, errorResponse } from "@/lib/server/errors";
 import { getSession, requirePermission } from "@/lib/server/session";
@@ -8,14 +9,14 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 type Context = { params: Promise<{ storeId: string }> };
 
-/** Work after the response; on Vercel the function stays up for it, within maxDuration. */
-const background = (task: () => Promise<void>) => after(task);
-
 export async function GET(_request: Request, { params }: Context) {
   try {
     const session = await getSession();
     if (!session) return errorJson(401, "Authentication required");
-    return Response.json({ documents: await listStoreDocuments(session.workspaceId, (await params).storeId) });
+    const documents = await listStoreDocuments(session.workspaceId, (await params).storeId);
+    // While the page waits on processing, its polls keep a worker going, so jobs finish even without cron.
+    if (documents.some((document) => document.status === "SYNCING")) after(async () => { await runJobs({ budgetMs: 240_000 }); });
+    return Response.json({ documents });
   } catch (error) { return errorResponse(error); }
 }
 
@@ -26,7 +27,8 @@ export async function POST(request: Request, { params }: Context) {
     if (!session) return errorJson(401, "Authentication required");
     requirePermission(session, "resources:write");
     const { input, options } = await readLoaderRequest(request);
-    const result = await processLoaderInBackground(background, session.workspaceId, (await params).storeId, input, options);
+    const result = await processLoaderInBackground(session.workspaceId, (await params).storeId, input, options);
+    after(async () => { await runJobs({ budgetMs: 240_000 }); });
     return Response.json(result, { status: 202 });
   } catch (error) { return errorResponse(error); }
 }

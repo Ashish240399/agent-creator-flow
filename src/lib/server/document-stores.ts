@@ -12,6 +12,7 @@ import { buildChunks, chunkHash, planRecords, type ProcessedChunk } from "@/lib/
 import { serverModelKeysAllowed } from "@/lib/server/model-keys";
 import { scoreDocumentChunk } from "@/lib/agentflow/document-text";
 import { AppError } from "@/lib/server/errors";
+import { enqueueJob } from "@/lib/server/jobs";
 import { getDatabase } from "@/lib/server/mongo";
 import { limitedResponseBytes, safeRemoteFetch } from "@/lib/server/safe-outbound";
 import { resolveCredentialSecrets } from "@/lib/server/workspace-resources";
@@ -331,12 +332,9 @@ async function readSourceFile(fileId: string): Promise<Buffer> {
  * Adds a loader to a store, or re-processes an existing one (documentId) with a new source and settings.
  * Chunks are saved and embedded in the same request; the loader row shows SYNCING meanwhile.
  */
-/** Runs a task after the response is sent (Next's `after`). Tests pass a runner they can await. */
-export type BackgroundRunner = (task: () => Promise<void>) => void;
-
-/** A loader still SYNCING after this long was cut off (the function hit its time limit or the server restarted). */
-export const STALE_SYNC_MS = 6 * 60_000;
-const STALE_SYNC_MESSAGE = "Processing stopped before it finished. Process this loader again.";
+/** Job types for the queue (src/lib/server/jobs.ts); their handlers are in src/lib/server/job-handlers.ts. */
+export const PROCESS_LOADER_JOB = "documents.process";
+export const REFRESH_STORE_JOB = "documents.refresh";
 
 type LoaderArgs = [workspaceId: string, storeId: string, input: LoaderInput | undefined, rawOptions: unknown, documentId?: string, action?: UpsertHistoryEntry["action"]];
 
@@ -348,15 +346,27 @@ export async function processLoader(...args: LoaderArgs): Promise<{ document: St
 }
 
 /**
- * The same, but embedding and saving the chunks run after the response. Reading and splitting still happen first,
- * so a bad file or page fails the request itself. The document comes back SYNCING and turns SYNC (with lastResult)
- * or ERROR when the work is done.
+ * The same, but embedding and saving the chunks happen in a queued job. Reading and splitting happen first, so a
+ * bad file or page fails the request itself, and the source is saved, so the job can run again from it if a worker
+ * is cut off. The document comes back SYNCING and turns SYNC (with lastResult) or ERROR when the job ends.
  */
-export async function processLoaderInBackground(background: BackgroundRunner, ...args: LoaderArgs): Promise<{ document: StoreDocument }> {
-  const { document, upsert } = await prepareLoader(...args);
-  // The error is stored on the document; nothing is waiting for the promise.
-  background(async () => { await upsert().catch(() => undefined); });
-  return { document };
+export async function processLoaderInBackground(...args: LoaderArgs): Promise<{ document: StoreDocument; jobId: string }> {
+  const [workspaceId, storeId, , , , action = "process"] = args;
+  const { document } = await prepareLoader(...args);
+  const job = await enqueueJob(PROCESS_LOADER_JOB, workspaceId, { storeId, documentId: document.id, action });
+  return { document, jobId: job.id };
+}
+
+/** Marks a loader as failed, for a job that gave up. */
+export async function markLoaderFailed(workspaceId: string, storeId: string, documentId: string, message: string): Promise<void> {
+  const { documents } = await collections();
+  await documents.updateOne({ workspaceId, storeId, id: documentId }, { $set: { status: "ERROR", error: message.slice(0, 500), updatedAt: new Date() } });
+}
+
+/** Marks a loader as being processed again, between attempts of its job. */
+export async function markLoaderSyncing(workspaceId: string, storeId: string, documentId: string): Promise<void> {
+  const { documents } = await collections();
+  await documents.updateOne({ workspaceId, storeId, id: documentId }, { $set: { status: "SYNCING", updatedAt: new Date() }, $unset: { error: "" } });
 }
 
 async function prepareLoader(workspaceId: string, storeId: string, input: LoaderInput | undefined, rawOptions: unknown, documentId?: string, action: UpsertHistoryEntry["action"] = "process"): Promise<{ document: StoreDocument; upsert: () => Promise<UpsertCounts> }> {
@@ -422,14 +432,14 @@ async function prepareLoader(workspaceId: string, storeId: string, input: Loader
  * Re-runs every loader in the background. Marks them SYNCING first so the page shows the work at once; a loader
  * that fails is marked ERROR with the reason.
  */
-export async function startRefresh(workspaceId: string, storeId: string, background: BackgroundRunner): Promise<{ started: number }> {
+export async function startRefresh(workspaceId: string, storeId: string): Promise<{ started: number; jobId?: string }> {
   await getDocumentStore(workspaceId, storeId);
   const { documents } = await collections();
   const loaders = await documents.find({ workspaceId, storeId }, { projection: { id: 1 } }).toArray();
   if (!loaders.length) return { started: 0 };
   for (const loader of loaders) await documents.updateOne({ workspaceId, storeId, id: loader.id }, { $set: { status: "SYNCING", updatedAt: new Date() }, $unset: { error: "" } });
-  background(async () => { await refreshDocumentStore(workspaceId, storeId).catch(() => undefined); });
-  return { started: loaders.length };
+  const job = await enqueueJob(REFRESH_STORE_JOB, workspaceId, { storeId }, { maxAttempts: 1 });
+  return { started: loaders.length, jobId: job.id };
 }
 
 /** Compatibility wrapper for the original upload form. */
@@ -460,17 +470,7 @@ export async function refreshDocumentStore(workspaceId: string, storeId: string,
 
 export async function listStoreDocuments(workspaceId: string, storeId: string): Promise<StoreDocument[]> {
   await getDocumentStore(workspaceId, storeId);
-  const { documents } = await collections();
-  const list = await documents.find({ workspaceId, storeId }, { projection: { _id: 0, "source.text": 0 } }).sort({ createdAt: -1 }).toArray();
-  const now = Date.now();
-  for (const document of list) {
-    if (document.status === "SYNCING" && now - new Date(document.updatedAt ?? document.createdAt).getTime() > STALE_SYNC_MS) {
-      document.status = "ERROR";
-      document.error = STALE_SYNC_MESSAGE;
-      await documents.updateOne({ workspaceId, storeId, id: document.id, status: "SYNCING" }, { $set: { status: "ERROR", error: STALE_SYNC_MESSAGE } });
-    }
-  }
-  return list;
+  return (await collections()).documents.find({ workspaceId, storeId }, { projection: { _id: 0, "source.text": 0 } }).sort({ createdAt: -1 }).toArray();
 }
 
 export async function deleteStoreDocument(workspaceId: string, storeId: string, documentId: string): Promise<void> {

@@ -194,7 +194,7 @@ export async function renameWorkspace(session: Session, name: unknown): Promise<
 /** Collections whose records belong to one workspace and go when it is deleted. */
 export const WORKSPACE_COLLECTIONS = [
   "flows", "chat_messages", "chat_feedback", "executions", "credentials", "workspace_variables", "api_keys",
-  "workspace_tools", "custom_templates", "invites", "memberships",
+  "workspace_tools", "custom_templates", "invites", "memberships", "jobs", "sso_connections",
 ];
 
 /**
