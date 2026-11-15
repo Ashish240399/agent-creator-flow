@@ -10,6 +10,7 @@ function matchValue(actual, expected) {
       if (op === "$in") return value.includes(actual);
       if (op === "$gte") return actual >= value;
       if (op === "$lte") return actual <= value;
+      if (op === "$lt") return actual < value;
       if (op === "$exists") return value ? actual !== undefined : actual === undefined;
       throw new Error(`fake-mongo: unsupported operator ${op}`);
     });
@@ -85,8 +86,21 @@ function fakeCollection() {
   };
 }
 
-export function installFakeMongo() {
+/**
+ * `workspaces`: workspace IDs the data layer may look up (for their owner, to apply plans and quotas). They are
+ * created again after every `collections.clear()`, each owned by `owner-<id>`.
+ */
+export function installFakeMongo(options = {}) {
   const collections = new Map();
+  const seed = () => {
+    if (!options.workspaces?.length) return;
+    const workspaces = fakeCollection();
+    for (const id of options.workspaces) workspaces.docs.push({ id, name: id, ownerId: `owner-${id}`, createdAt: new Date() });
+    collections.set("workspaces", workspaces);
+  };
+  const clear = collections.clear.bind(collections);
+  collections.clear = () => { clear(); seed(); };
+  seed();
   globalThis.__agentCreatorMongoClient = Promise.resolve({
     db: () => ({ collection: (name) => { if (!collections.has(name)) collections.set(name, fakeCollection()); return collections.get(name); } }),
   });

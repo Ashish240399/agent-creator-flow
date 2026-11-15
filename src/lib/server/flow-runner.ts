@@ -11,6 +11,7 @@ import { generateFollowUps } from "@/lib/agentflow/follow-ups";
 import { checkFormValues, formQuestion, formValuesSchema, FormError, startFormOf, type FormValues } from "@/lib/agentflow/start-form";
 import type { FlowDefinition } from "@/lib/agentflow/types";
 import { attachmentText, checkUploads, questionWithoutAttachments, uploadCapabilities, uploadsSchema, UploadError, type ChatImage, type UploadSummary } from "@/lib/agentflow/uploads";
+import { consumeUsage } from "@/lib/server/billing";
 import { addChatMessage, loadSessionHistory } from "@/lib/server/chat-messages";
 import { extractFileText, retrieveStoreChunks } from "@/lib/server/document-stores";
 import { AppError } from "@/lib/server/errors";
@@ -203,6 +204,8 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
     sessionId = input.overrideConfig?.sessionId || chatId;
     // Callers that manage memory themselves send history; otherwise use the stored session.
     history = input.history?.length ? normalizeHistory(input.history) : await loadSessionHistory(workspaceId, flowId, sessionId);
+    // One message of the owner's monthly allowance; a resumed run is the same message and isn't counted again.
+    await consumeUsage(workspaceId, "predictions");
     const execution = await startExecution({ workspaceId, agentflowId: flowId, sessionId, chatId, question: userContent, chatType });
     executionId = execution.id;
   }

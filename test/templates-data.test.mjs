@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { installFakeMongo } from "./fake-mongo.mjs";
 
-const collections = installFakeMongo();
+const collections = installFakeMongo({ workspaces: ["ws-a", "ws-b", "ws-del", "ws-order", "ws-other", "ws-sum"] });
 const { createFlow, deleteFlow } = await import("../src/lib/server/flows.ts");
 const { createTemplate, deleteTemplate, getTemplate, listTemplates } = await import("../src/lib/server/templates.ts");
 

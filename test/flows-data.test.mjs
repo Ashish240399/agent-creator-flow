@@ -1,59 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { installFakeMongo } from "./fake-mongo.mjs";
 
-/**
- * A small in-memory stand-in for the MongoDB calls src/lib/server/flows.ts makes.
- * It is injected through the client cache in src/lib/server/mongo.ts, so the real
- * data-layer functions run unchanged.
- */
-function matches(doc, filter) {
-  return Object.entries(filter).every(([key, value]) => doc[key] === value);
-}
-
-function fakeCollection() {
-  const docs = [];
-  return {
-    docs,
-    async createIndex() { return "ok"; },
-    find(filter) {
-      let result = docs.filter((doc) => matches(doc, filter));
-      return {
-        sort(spec) {
-          const [[key, direction]] = Object.entries(spec);
-          result = [...result].sort((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * direction);
-          return this;
-        },
-        async toArray() { return result.map((doc) => structuredClone(doc)); },
-      };
-    },
-    async findOne(filter) { const doc = docs.find((item) => matches(item, filter)); return doc ? structuredClone(doc) : null; },
-    async insertOne(doc) { docs.push(structuredClone(doc)); return { acknowledged: true }; },
-    async findOneAndUpdate(filter, update) {
-      const doc = docs.find((item) => matches(item, filter));
-      if (!doc) return null;
-      Object.assign(doc, update.$set);
-      return structuredClone(doc);
-    },
-    async deleteMany(filter) {
-      const before = docs.length;
-      for (let index = docs.length - 1; index >= 0; index -= 1) if (matches(docs[index], filter)) docs.splice(index, 1);
-      return { deletedCount: before - docs.length };
-    },
-    async deleteOne(filter) {
-      const index = docs.findIndex((item) => matches(item, filter));
-      if (index < 0) return { deletedCount: 0 };
-      docs.splice(index, 1);
-      return { deletedCount: 1 };
-    },
-  };
-}
-
-const collections = new Map();
-globalThis.__agentCreatorMongoClient = Promise.resolve({
-  db: () => ({ collection: (name) => { if (!collections.has(name)) collections.set(name, fakeCollection()); return collections.get(name); } }),
-});
-process.env.MONGODB_URI ??= "mongodb://fake";
-
+const collections = installFakeMongo({ workspaces: ["ws-a", "ws-b"] });
 const { createFlow, deleteFlow, duplicateFlow, getFlow, listFlows, renameFlow } = await import("../src/lib/server/flows.ts");
 
 const flowData = () => ({
@@ -121,8 +70,9 @@ test("unknown flows give 404", async () => {
 test("deleting a flow also deletes its conversations and ratings, and nothing else", async () => {
   const flow = await createFlow("ws-a", { name: "Goes away", flowData: flowData() });
   const keep = await createFlow("ws-a", { name: "Stays", flowData: flowData() });
-  const messages = collections.get("chat_messages") ?? (collections.set("chat_messages", fakeCollection()), collections.get("chat_messages"));
-  const feedback = collections.get("chat_feedback") ?? (collections.set("chat_feedback", fakeCollection()), collections.get("chat_feedback"));
+  const db = (await globalThis.__agentCreatorMongoClient).db();
+  const messages = db.collection("chat_messages");
+  const feedback = db.collection("chat_feedback");
   messages.docs.push({ workspaceId: "ws-a", chatflowid: flow.id, chatId: "c1" }, { workspaceId: "ws-a", chatflowid: keep.id, chatId: "c2" }, { workspaceId: "ws-b", chatflowid: flow.id, chatId: "c3" });
   feedback.docs.push({ workspaceId: "ws-a", chatflowid: flow.id, chatId: "c1" }, { workspaceId: "ws-a", chatflowid: keep.id, chatId: "c2" });
   await deleteFlow("ws-a", flow.id);

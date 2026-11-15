@@ -4,7 +4,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import { installFakeMongo } from "./fake-mongo.mjs";
 
 // The flow runner reads and writes executions and chat messages; keep them in memory.
-const collections = installFakeMongo();
+const collections = installFakeMongo({ workspaces: ["ws-u"] });
 process.env.ALLOW_SERVER_MODEL_KEYS = "true";
 process.env.OPENAI_API_KEY = "sk-test";
 process.env.GOOGLE_API_KEY = "g-test";

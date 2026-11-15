@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { installFakeMongo } from "./fake-mongo.mjs";
 
+// Plans are tested in billing-data.test.mjs; here every owner may have several workspaces.
+process.env.DEFAULT_PLAN = "business";
 const collections = installFakeMongo();
 const { registerAccount } = await import("../src/lib/server/accounts.ts");
 const team = await import("../src/lib/server/team.ts");

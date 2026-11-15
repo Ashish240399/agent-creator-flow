@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ChatOpenAI } from "@langchain/openai";
 import { installFakeMongo } from "./fake-mongo.mjs";
 
-const collections = installFakeMongo();
+const collections = installFakeMongo({ workspaces: ["ws-s"] });
 process.env.ALLOW_SERVER_MODEL_KEYS = "true";
 process.env.OPENAI_API_KEY = "sk-test";
 

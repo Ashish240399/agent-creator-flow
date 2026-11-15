@@ -1,4 +1,5 @@
 import "server-only";
+import { checkFlowQuota } from "@/lib/server/billing";
 
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -45,6 +46,8 @@ export async function createFlow(
   workspaceId: string,
   input: z.infer<typeof flowInputSchema>,
 ): Promise<FlowRecord> {
+  // Every new flow comes through here (new, import, duplicate, template, assistant), so the plan's limit holds.
+  await checkFlowQuota(workspaceId);
   const now = new Date();
   const flow: FlowRecord = {
     id: randomUUID(),

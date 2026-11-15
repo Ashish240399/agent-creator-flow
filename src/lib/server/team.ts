@@ -5,6 +5,7 @@ import "server-only";
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { assignableRoles, can, canManageMember, isRole, type Role } from "@/lib/agentflow/permissions";
+import { checkSeatQuota, checkWorkspaceQuota } from "@/lib/server/billing";
 import { deleteDocumentStore, listDocumentStores } from "@/lib/server/document-stores";
 import { AppError } from "@/lib/server/errors";
 import { getDatabase } from "@/lib/server/mongo";
@@ -31,11 +32,6 @@ export type InviteRecord = {
 export type MemberView = { userId: string; name: string; email: string; role: Role; joinedAt: string; you: boolean };
 export type InviteView = { id: string; email: string; role: Role; createdAt: string; expiresAt: string; expired: boolean };
 
-/** Hooks the plans module uses to keep teams within their plan (step E); open by default. */
-export const quotaHooks: {
-  beforeAddMember: (workspace: WorkspaceRecord, email: string) => Promise<void>;
-  beforeCreateWorkspace: (ownerId: string) => Promise<void>;
-} = { beforeAddMember: async () => {}, beforeCreateWorkspace: async () => {} };
 
 function forbid(message = "Your role can't do this in this workspace"): never {
   throw new AppError(message, 403);
@@ -123,7 +119,7 @@ export async function createInvite(session: Session, input: { email: unknown; ro
   if (person && await memberships.findOne({ workspaceId: workspace.id, userId: person.id }, { projection: { _id: 1 } })) {
     throw new AppError(`${email} is already a member`, 409);
   }
-  await quotaHooks.beforeAddMember(workspace, email);
+  await checkSeatQuota(workspace, email);
   const invites = await inviteCollection();
   if (await invites.countDocuments({ workspaceId: workspace.id, acceptedAt: { $exists: false } }) >= MAX_PENDING_INVITES) {
     throw new AppError(`A workspace can have up to ${MAX_PENDING_INVITES} open invites`, 400);
@@ -172,7 +168,7 @@ export async function acceptInvite(claims: { userId: string; email: string }, to
   const workspace = await requireWorkspace(invite.workspaceId);
   const { memberships } = await workspaceCollections();
   if (!await memberships.findOne({ workspaceId: workspace.id, userId: claims.userId }, { projection: { _id: 1 } })) {
-    await quotaHooks.beforeAddMember(workspace, invite.email);
+    await checkSeatQuota(workspace, invite.email);
     await memberships.insertOne({ workspaceId: workspace.id, userId: claims.userId, role: invite.role, createdAt: new Date() });
   }
   await invites.updateOne({ id: invite.id }, { $set: { acceptedAt: new Date(), acceptedBy: claims.userId } });
@@ -183,7 +179,7 @@ export async function acceptInvite(claims: { userId: string; email: string }, to
 
 export async function createWorkspace(session: Pick<Session, "userId">, name: unknown): Promise<WorkspaceRecord> {
   const clean = cleanWorkspaceName(name);
-  await quotaHooks.beforeCreateWorkspace(session.userId);
+  await checkWorkspaceQuota(session.userId);
   return createWorkspaceRecord(session.userId, clean);
 }
 
