@@ -4,8 +4,8 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { AppError } from "@/lib/server/errors";
 
-/** Require an explicitly allowed public HTTPS host for every outbound request. */
-export function remoteUrl(raw: string): URL {
+/** A standard HTTPS URL on a public DNS name: no IP literals, local names, ports or embedded credentials. */
+export function publicHttpsUrl(raw: string): URL {
   let url: URL;
   try { url = new URL(raw); } catch { throw new AppError("Enter a valid HTTPS URL", 400); }
   if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443") {
@@ -14,6 +14,12 @@ export function remoteUrl(raw: string): URL {
   if (isIP(url.hostname) || url.hostname === "localhost" || url.hostname.endsWith(".localhost") || url.hostname.endsWith(".local")) {
     throw new AppError("Remote tool hosts must use a public DNS name", 400);
   }
+  return url;
+}
+
+/** Require an explicitly allowed public HTTPS host for every outbound request. */
+export function remoteUrl(raw: string): URL {
+  const url = publicHttpsUrl(raw);
   const allowed = (process.env.OUTBOUND_ALLOWED_HOSTS ?? "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean);
   if (!allowed.includes(url.hostname.toLowerCase())) {
     throw new AppError(`Host ${url.hostname} is not in OUTBOUND_ALLOWED_HOSTS`, 403);
@@ -38,6 +44,17 @@ export async function safeRemoteFetch(input: string | URL | Request, init?: Requ
   if (!addresses.length || addresses.some((entry) => !publicAddress(entry.address))) throw new AppError("Remote tool host resolves to a restricted address", 403);
   const signal = AbortSignal.any([init?.signal ?? AbortSignal.timeout(30_000), AbortSignal.timeout(30_000)]);
   return fetch(input, { ...init, redirect: "error", cache: "no-store", signal });
+}
+
+/**
+ * For hosts a workspace owner names on purpose, such as their identity provider: any public HTTPS host, no
+ * allow-list, but never a private or local address and never a redirect.
+ */
+export async function publicFetch(raw: string, init?: RequestInit): Promise<Response> {
+  const url = publicHttpsUrl(raw);
+  const addresses = await lookup(url.hostname, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some((entry) => !publicAddress(entry.address))) throw new AppError("That host resolves to a restricted address", 403);
+  return fetch(url, { ...init, redirect: "error", cache: "no-store", signal: init?.signal ?? AbortSignal.timeout(15_000) });
 }
 
 export async function limitedResponseBytes(response: Response, maxBytes = 65_536): Promise<Buffer> {

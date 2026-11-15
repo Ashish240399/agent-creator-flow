@@ -443,6 +443,9 @@ export function AgentBuilder() {
 
   const loadWorkspace = useCallback(async () => {
     try {
+      // Read first: a failed sign-in leaves the person signed out. A failed single sign-on comes back as /?ssoError=...
+      const ssoError = new URLSearchParams(window.location.search).get("ssoError");
+      if (ssoError) { setWorkspaceError(`Single sign-on failed: ${ssoError}`); window.history.replaceState(null, "", "/"); }
       const sessionResponse = await fetch("/api/auth/me", { cache: "no-store" });
       if (!sessionResponse.ok) return;
       const session = await sessionResponse.json();

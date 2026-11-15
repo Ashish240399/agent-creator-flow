@@ -3,6 +3,7 @@
 import { ArrowLeft, Check, Copy, LoaderCircle, LogOut, Plus, Trash2, UserPlus, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { SsoSettings } from "@/components/sso-settings";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -218,6 +219,8 @@ export function TeamManager() {
               </form>
             </section>
           )}
+
+          {can(role, "members:manage") && <SsoSettings isOwner={role === "owner"} />}
 
           {can(role, "workspace:delete") && (
             <section aria-labelledby="danger-title" className="grid gap-3 rounded-xl border border-destructive/30 p-4">

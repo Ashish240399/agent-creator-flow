@@ -7,6 +7,8 @@ function matchValue(actual, expected) {
   if (expected instanceof Date) return actual instanceof Date && actual.getTime() === expected.getTime();
   if (expected && typeof expected === "object" && !Array.isArray(expected)) {
     return Object.entries(expected).every(([op, value]) => {
+      if (op === "$ne") return actual !== value;
+      if (op === "$elemMatch") return Array.isArray(actual) && actual.some((item) => matches(item, value));
       if (op === "$in") return value.includes(actual);
       if (op === "$gte") return actual >= value;
       if (op === "$lte") return actual <= value;
@@ -18,8 +20,24 @@ function matchValue(actual, expected) {
   return actual === expected;
 }
 
+/** Values at a dotted path; an array on the way fans out, as MongoDB does for "items.name". */
+function valuesAt(doc, path) {
+  let values = [doc];
+  for (const part of path.split(".")) {
+    values = values.flatMap((value) => {
+      if (value === null || value === undefined) return [undefined];
+      const next = value[part];
+      return Array.isArray(next) && path.split(".").at(-1) !== part ? next : [next];
+    });
+  }
+  return values.flatMap((value) => (Array.isArray(value) && path.includes(".") ? value : [value]));
+}
+
 function matches(doc, filter) {
-  return Object.entries(filter).every(([key, value]) => matchValue(doc[key], value));
+  return Object.entries(filter).every(([key, value]) => {
+    if (!key.includes(".")) return matchValue(doc[key], value);
+    return valuesAt(doc, key).some((item) => matchValue(item, value));
+  });
 }
 
 function project(doc, projection) {

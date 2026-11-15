@@ -52,6 +52,23 @@ export function AuthDialog({ open, onClose, onAuthenticated }: AuthDialogProps) 
     }
   }
 
+  /** Single sign-on: the server finds the identity provider for this email's domain and we go there. */
+  async function signInWithSso() {
+    setError("");
+    if (!email.trim()) { setError("Enter your work email first."); return; }
+    setBusy(true);
+    try {
+      const response = await fetch("/api/auth/sso/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || typeof result.redirectUrl !== "string") { setError(result.message || "Single sign-on isn't available for this email."); return; }
+      window.location.assign(result.redirectUrl);
+    } catch {
+      setError("The server could not be reached. Check that the app is running.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function changeMode(value: string) {
     if (value === "login" || value === "register") {
       setMode(value);
@@ -117,7 +134,7 @@ export function AuthDialog({ open, onClose, onAuthenticated }: AuthDialogProps) 
                   maxLength={128}
                   minLength={10}
                   onChange={(event) => setPassword(event.target.value)}
-                  placeholder="At least 10 characters"
+                  placeholder={mode === "login" ? "Not needed for SSO" : "At least 10 characters"}
                   required
                   type="password"
                   value={password}
@@ -132,6 +149,11 @@ export function AuthDialog({ open, onClose, onAuthenticated }: AuthDialogProps) 
                 {busy ? "Please wait…" : mode === "register" ? "Create account" : "Sign in"}
                 {!busy && <ArrowRight aria-hidden="true" />}
               </Button>
+              {mode === "login" && (
+                <Button className="h-10 w-full" disabled={busy} onClick={() => void signInWithSso()} type="button" variant="outline">
+                  Sign in with SSO
+                </Button>
+              )}
             </form>
           </TabsContent>
         </Tabs>

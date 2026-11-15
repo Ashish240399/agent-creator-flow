@@ -152,14 +152,14 @@ function encryptionKey(): Buffer {
   return createHash("sha256").update(secret, "utf8").digest();
 }
 
-function encrypt(value: string): string {
+export function encrypt(value: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
   const ciphertext = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
   return [iv, cipher.getAuthTag(), ciphertext].map((part) => part.toString("base64url")).join(".");
 }
 
-function decrypt(value: string): string {
+export function decrypt(value: string): string {
   const [ivText, tagText, ciphertextText, extra] = value.split(".");
   if (!ivText || !tagText || ciphertextText === undefined || extra !== undefined) {
     throw new AppError("Stored secret has an invalid format", 500);

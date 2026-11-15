@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { AppError } from "@/lib/server/errors";
 import { getDatabase } from "@/lib/server/mongo";
+import { passwordBlockedFor } from "@/lib/server/sso";
 import type { SessionClaims } from "@/lib/server/session";
 import { createWorkspaceRecord, ensureHomeMembership, workspaceCollections } from "@/lib/server/workspaces";
 
@@ -49,6 +50,7 @@ export async function registerAccount(input: RegistrationInput): Promise<Session
   if (await users.findOne({ email: input.email }, { projection: { _id: 1 } })) {
     throw new AppError("An account with this email already exists", 409);
   }
+  if (await passwordBlockedFor(input.email)) throw new AppError("Your organization requires single sign-on. Use Sign in with SSO.", 403);
 
   const userId = randomUUID();
   const workspaceId = randomUUID();
@@ -86,6 +88,8 @@ export async function authenticateAccount(input: CredentialInput): Promise<Sessi
   if (!user || !(await bcrypt.compare(input.password, user.passwordHash))) {
     throw new AppError("Email or password is incorrect", 401);
   }
+  // Checked after the password, so this doesn't reveal which emails have accounts.
+  if (await passwordBlockedFor(input.email, user.id)) throw new AppError("Your organization requires single sign-on. Use Sign in with SSO.", 403);
 
   await ensureHomeMembership(user.id, user.workspaceId);
   return { userId: user.id, workspaceId: user.workspaceId, email: user.email };
