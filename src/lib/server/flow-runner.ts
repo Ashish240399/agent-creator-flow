@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { applyOverrides } from "@/lib/agentflow/flow-config";
 import { runAgentflow, type AgentflowEvent, type ChatHistoryItem, type HumanInput, type NodeStatus, type PendingAction, type ResumeCheckpoint } from "@/lib/agentflow/engine";
+import { generateFollowUps } from "@/lib/agentflow/follow-ups";
 import type { FlowDefinition } from "@/lib/agentflow/types";
 import { attachmentText, checkUploads, questionWithoutAttachments, uploadCapabilities, uploadsSchema, UploadError, type ChatImage, type UploadSummary } from "@/lib/agentflow/uploads";
 import { addChatMessage, loadSessionHistory } from "@/lib/server/chat-messages";
@@ -73,6 +74,8 @@ export type FlowRunOutcome = {
   usedTools: string[];
   /** Set when the run paused; answer it with humanInput on the next request for this chat. */
   action?: PendingAction;
+  /** Suggested next questions, when the flow has follow-up prompts on. */
+  followUpPrompts?: string[];
 };
 
 export type PreparedRun = {
@@ -261,6 +264,11 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
         onCheckpoint: (snapshot) => checkpointExecution(workspaceId, executionId, snapshot),
       });
 
+      const followUp = access.config.followUpPrompts;
+      const followUpPrompts = followUp?.enabled && !result.action && result.text.trim()
+        ? await generateFollowUps({ flowData, nodeId: followUp.nodeId, instructions: followUp.instructions, credentials: resources.credentials, question: questionWithoutAttachments(question), answer: result.text, signal })
+        : [];
+
       if (result.action && result.checkpoint) {
         await pauseExecution(workspaceId, executionId, result.action, { checkpoint: result.checkpoint, flowData, question, varOverrides, chatType });
       }
@@ -271,6 +279,7 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
         executionId,
         agentFlowExecutedData: result.executed,
         ...(result.action ? { action: result.action } : {}),
+        ...(followUpPrompts.length ? { followUpPrompts } : {}),
       });
       return {
         text: result.text,
@@ -283,6 +292,7 @@ export async function prepareFlowRun(access: FlowAccess, input: PredictionReques
         sourceDocuments: result.executed.flatMap((event) => event.sources ?? []),
         usedTools: result.executed.flatMap((event) => event.usedTools ?? []),
         ...(result.action ? { action: result.action } : {}),
+        ...(followUpPrompts.length ? { followUpPrompts } : {}),
       };
     } catch (error) {
       await finishExecution(workspaceId, executionId, statusFromError(error)).catch(() => undefined);

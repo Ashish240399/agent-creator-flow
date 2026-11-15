@@ -32,7 +32,7 @@ Markdown in widget answers,chat,should,yes,yes,same parser compiled to ES5 into 
 Source and used-tool chips in chat,chat,must,yes,yes,
 Feedback thumbs,chat,must,yes,yes,
 Starter prompts,chat,must,yes,yes,
-Follow-up prompts after each answer,chat,should,yes,no,
+Follow-up prompts after each answer,chat,should,yes,yes,"Configuration > Chat; written by one of the flow's Agent or LLM nodes; test chat, widget, API event and field"
 Image upload to vision models,chat,should,yes,yes,"per Agent/LLM node switch; PNG, JPEG, GIF, WebP checked by their bytes; test chat, widget and API"
 File upload into the prompt (full mode),chat,should,yes,yes,"Configuration > Chat > File upload with allowed types; PDF, DOCX, TXT, MD, CSV, JSON, JSONL, HTML; text kept for later turns"
 File upload into a vector store (RAG mode),chat,could,yes,no,

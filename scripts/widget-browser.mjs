@@ -48,6 +48,10 @@ const api = createServer(async (req, res) => {
     return json(200, { title: "Support", welcomeMessage: "Hi! Ask me anything.", placeholder: "Ask about your order", starterPrompts: ["Where is my order?"], chatFeedback: true, primaryColor: "#0f766e", footerText: "Acme help centre", footerLink: "https://acme.example/help", showPoweredBy: true, launcherIconUrl: iconUrl, uploads: uploadsConfig });
   }
   if (req.url === `/api/v1/prediction/${FLOW}`) {
+    if (body.question === "Suggest something") {
+      return sse(res, [["token", { token: "Here you go." }], ["metadata", { chatMessageId: "msg-3" }], ["followUpPrompts", ["How much is it?", "Can I return it?"]], ["end", { text: "" }]]);
+    }
+    if (body.question === "How much is it?") return sse(res, [["token", { token: "Five euros." }], ["end", { text: "" }]]);
     if (body.humanInput) {
       return sse(res, [["token", { token: body.humanInput.type === "proceed" ? `Sent. Your note: ${body.humanInput.feedback ?? "none"}` : "Discarded." }], ["metadata", { chatMessageId: "msg-2" }], ["end", { text: "" }]]);
     }
@@ -220,6 +224,18 @@ await check("uploads: the attach button follows the flow, refuses other types, a
   await page.getByText("What is in these?").waitFor();
   await page.getByText("dot.png").waitFor();
   uploadsConfig = undefined;
+});
+
+await check("follow-up prompts show under the latest answer and send when clicked", async (page) => {
+  await open(page);
+  await page.getByRole("textbox", { name: "Message" }).fill("Suggest something");
+  await page.getByRole("button", { name: "Send message" }).click();
+  const group = page.getByRole("group", { name: "Suggested follow-up questions" });
+  await group.getByRole("button", { name: "Can I return it?" }).waitFor();
+  await group.getByRole("button", { name: "How much is it?" }).click();
+  await page.getByText("Five euros.").waitFor();
+  assert.equal(requests.filter((request) => request.path === `/api/v1/prediction/${FLOW}`).at(-1).body.question, "How much is it?");
+  assert.equal(await group.count(), 0, "suggestions go once a newer answer arrives");
 });
 
 await check("a page the flow does not allow sees the refusal message", async (page) => {

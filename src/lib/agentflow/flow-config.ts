@@ -47,6 +47,13 @@ export const flowConfigSchema = z.object({
     enabled: z.boolean().default(false),
     extensions: z.array(z.enum(FILE_EXTENSIONS)).max(FILE_EXTENSIONS.length).default(["pdf", "docx", "txt", "md", "csv", "json"]),
   }).default({}),
+  /** Suggested next questions after each answer, written by one of the flow's Agent or LLM nodes. */
+  followUpPrompts: z.object({
+    enabled: z.boolean().default(false),
+    /** The Agent or LLM node whose model and key write them. Empty means the first one. */
+    nodeId: z.string().max(120).default(""),
+    instructions: z.string().trim().max(1000).default(""),
+  }).default({}),
   starterPrompts: z.array(z.string().trim().min(1).max(200)).max(10).default([]),
   chatFeedback: z.boolean().default(false),
   /** Defaults for the agentstudio widget and the public chatbot page. The embed code can override them. */

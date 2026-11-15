@@ -21,6 +21,8 @@ export type ChatMessageRecord = {
   action?: PendingAction;
   /** Names, types and sizes of what the person attached; the files themselves are not kept. */
   fileUploads?: UploadSummary[];
+  /** Suggested next questions shown under an answer. */
+  followUpPrompts?: string[];
   /** Text read from attached documents, kept so later turns can still refer to it. */
   attachmentText?: string;
   createdDate: Date;

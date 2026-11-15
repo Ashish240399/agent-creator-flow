@@ -93,6 +93,8 @@ export type PredictionResponse = {
   usedTools: string[];
   /** Present when the run paused. Answer with createPrediction({ chatId, humanInput }). */
   action?: PendingAction;
+  /** Suggested next questions, when the flow has follow-up prompts on. */
+  followUpPrompts?: string[];
 };
 
 type Ids = { chatId: string; sessionId: string; executionId: string };
@@ -105,6 +107,7 @@ export type PredictionEvent =
   | { event: "sourceDocuments"; data: SourceDocument[] }
   | { event: "usedTools"; data: string[] }
   | { event: "action"; data: PendingAction }
+  | { event: "followUpPrompts"; data: string[] }
   | { event: "agentFlowExecutedData"; data: ExecutedStep[] }
   | { event: "error"; data: { message: string; status: string } }
   | { event: "abort"; data: { message: string; status: string } }

@@ -105,6 +105,7 @@ export async function POST(request: Request, { params }: RouteContext) {
           if (result.sourceDocuments.length) emit("sourceDocuments", result.sourceDocuments);
           if (result.usedTools.length) emit("usedTools", result.usedTools);
           if (result.action) emit("action", result.action);
+          if (result.followUpPrompts?.length) emit("followUpPrompts", result.followUpPrompts);
           emit("agentFlowExecutedData", result.executed);
           emit("end", { text: result.text, ...ids, ...(result.action ? { action: result.action } : {}) });
         } catch (error) {
@@ -128,6 +129,7 @@ export async function POST(request: Request, { params }: RouteContext) {
       sourceDocuments: result.sourceDocuments,
       usedTools: result.usedTools,
       ...(result.action ? { action: result.action } : {}),
+      ...(result.followUpPrompts?.length ? { followUpPrompts: result.followUpPrompts } : {}),
     }, { headers: corsHeaders });
   } catch (error) {
     if (error instanceof FlowAccessError) return withHeaders(errorResponse(error), error.headers);

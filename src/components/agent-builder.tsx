@@ -98,6 +98,8 @@ type ChatMessage = {
   /** Set when the run paused for human input; cleared once answered. */
   action?: PendingAction;
   answered?: string;
+  /** Suggested next questions; shown under the latest answer only. */
+  followUps?: string[];
   /** What the person attached to this message, shown in the bubble. */
   attachments?: { name: string; preview?: string }[];
 };
@@ -241,6 +243,7 @@ async function readEventStream(
     onMetadata: (data: { executionId?: string; chatMessageId?: string }) => void;
     onError: (message: string, stopped: boolean) => void;
     onAction?: (action: PendingAction) => void;
+    onFollowUps?: (prompts: string[]) => void;
   },
 ) {
   if (!response.body) throw new Error("The prediction stream is empty.");
@@ -263,6 +266,7 @@ async function readEventStream(
       if ((event === "start" || event === "metadata") && typeof data.executionId === "string") callbacks.onMetadata(data);
       if ((event === "error" || event === "abort") && typeof data.message === "string") callbacks.onError(data.message, event === "abort");
       if (event === "action" && typeof data.id === "string") callbacks.onAction?.(data);
+      if (event === "followUpPrompts" && Array.isArray(data)) callbacks.onFollowUps?.(data.filter((item: unknown): item is string => typeof item === "string").slice(0, 3));
     } catch {
       callbacks.onError("The prediction server returned an unreadable event.", false);
     }
@@ -660,6 +664,7 @@ export function AgentBuilder() {
         onMetadata: ({ executionId, chatMessageId }) => patchAssistant((message) => ({ ...message, executionId: executionId ?? message.executionId, chatMessageId: chatMessageId ?? message.chatMessageId })),
         onError: (text, stopped) => patchAssistant((message) => ({ ...message, text: message.text || text, outcome: stopped ? "stopped" : "error" })),
         onAction: (action) => patchAssistant((message) => ({ ...message, text: message.text || action.message, action })),
+        onFollowUps: (followUps) => patchAssistant((message) => ({ ...message, followUps })),
       });
     } catch (error) {
       const stopped = controller.signal.aborted;
@@ -676,7 +681,11 @@ export function AgentBuilder() {
 
   const sendChat = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const question = draft.trim();
+    await askQuestion(draft.trim(), true);
+  };
+
+  /** Sends a question: the composer's text, or a follow-up prompt (which leaves the draft alone). */
+  const askQuestion = async (question: string, fromDraft: boolean) => {
     if (!question || chatBusy) return;
     if (!user) {
       setAuthOpen(true);
@@ -697,7 +706,7 @@ export function AgentBuilder() {
       setChatBusy(false);
       return;
     }
-    setDraft("");
+    if (fromDraft) setDraft("");
     // Uploads the flow no longer accepts (a switch was turned off since) are dropped rather than refused.
     const uploads = pendingUploads.filter((item) => (item.upload.type === "file:full" ? capabilities.files.enabled : capabilities.images.enabled));
     setPendingUploads([]);
@@ -1201,6 +1210,15 @@ export function AgentBuilder() {
                             ? <Markdown text={message.text} />
                             : message.text || (chatBusy && message.role === "assistant" ? <LoaderCircle aria-label="Agent is responding" className="size-4 animate-spin text-primary" /> : "")}
                         </div>
+                        {message.role === "assistant" && message.followUps && message.followUps.length > 0 && message.id === messages.at(-1)?.id && !chatBusy && (
+                          <div aria-label="Suggested follow-up questions" className="flex flex-wrap gap-1.5" role="group">
+                            {message.followUps.map((prompt) => (
+                              <Button className="h-auto max-w-full justify-start whitespace-normal px-2.5 py-1.5 text-left text-[11px]" key={prompt} onClick={() => void askQuestion(prompt, false)} size="sm" type="button" variant="outline">
+                                {prompt}
+                              </Button>
+                            ))}
+                          </div>
+                        )}
                         {message.role === "assistant" && message.action && (
                           <ActionPrompt action={message.action} answered={message.answered} disabled={chatBusy} onAnswer={(type, feedback) => void answerAction(message, type, feedback)} />
                         )}

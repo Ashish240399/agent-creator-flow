@@ -697,6 +697,7 @@
     ".md-table{position:relative;max-width:100%;overflow-x:auto;border:1px solid var(--as-border);border-radius:8px}",
     ".md table{border-collapse:collapse;width:100%;font-size:13px}.md th,.md td{padding:4px 8px;text-align:left;vertical-align:top}",
     ".md thead{background:rgba(127,127,127,.1)}.md tbody tr{border-top:1px solid var(--as-border)}",
+    ".follow-ups{display:flex;flex-wrap:wrap;gap:6px}.follow-ups .starter{padding:6px 10px;font-size:12px}",
     ".meta{display:grid;gap:6px;max-width:85%;margin-top:6px}",
     ".sources{font-size:12px;color:var(--as-muted)}",
     ".feedback{display:flex;gap:4px}",
@@ -1151,6 +1152,12 @@
         meta.appendChild(el("div", { class: "sources", text: "Sources: " + names.join(", ") }));
       }
       if (message.action) meta.appendChild(this.renderAction(message));
+      var isLast = this.messages[this.messages.length - 1] === message;
+      if (message.followUps && message.followUps.length && isLast && !this.busy) {
+        meta.appendChild(el("div", { class: "follow-ups", role: "group", "aria-label": "Suggested follow-up questions" }, message.followUps.map(function (prompt) {
+          return el("button", { class: "starter", type: "button", text: prompt, onclick: function () { self.send(prompt); } });
+        })));
+      }
       if (this.settings.chatFeedback && message.messageId && !message.outcome && !message.action) {
         var up = el("button", { class: "fb", type: "button", "aria-label": "Helpful", "aria-pressed": String(message.rating === "THUMBS_UP"), onclick: function () { self.rate(message, "THUMBS_UP"); } });
         up.innerHTML = ICONS.up;
@@ -1286,6 +1293,7 @@
         else if (event === "metadata" && data.chatMessageId) reply.messageId = data.chatMessageId;
         else if (event === "sourceDocuments" && Array.isArray(data)) reply.sources = data;
         else if (event === "action" && data && data.id) { reply.action = data; if (!reply.text) reply.text = data.message; }
+        else if (event === "followUpPrompts" && Array.isArray(data)) reply.followUps = data.filter(function (item) { return typeof item === "string"; }).slice(0, 3);
         else if (event === "error" || event === "abort") { reply.text = reply.text || data.message || "Something went wrong."; reply.outcome = event === "abort" ? "stopped" : "error"; }
         else if (event === "end" && typeof data.text === "string" && !reply.text) reply.text = data.text;
       });

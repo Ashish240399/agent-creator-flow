@@ -130,6 +130,8 @@ export function FlowConfigDialog({ open, onOpenChange, flowId, flowName, nodes, 
   const publicPage = config.isPublic && !config.apiKeyId ? `${origin}/chatbot/${flowId}` : "";
   const chatbot = config.chatbot;
   const fileUpload = config.fileUpload ?? DEFAULT_FLOW_CONFIG.fileUpload;
+  const followUp = config.followUpPrompts ?? DEFAULT_FLOW_CONFIG.followUpPrompts;
+  const modelNodes = nodes.filter((node) => node.nodeType === "agent" || node.nodeType === "llm");
   const setChatbot = (change: Partial<FlowConfig["chatbot"]>) => patch({ chatbot: { ...chatbot, ...change } });
   const overridableNodes = nodes.filter((node) => OVERRIDABLE_PARAMS[node.nodeType]?.length);
 
@@ -228,6 +230,29 @@ export function FlowConfigDialog({ open, onOpenChange, flowId, flowName, nodes, 
                     ))}
                   </fieldset>
                 )}
+              </div>
+              <div className="grid gap-2 rounded-lg border p-3">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="grid gap-0.5">
+                    <span className="text-sm font-medium">Follow-up prompts</span>
+                    <span className="text-xs text-muted-foreground">After each answer, suggest up to 3 questions people can click to ask next. Written by one of this flow&apos;s Agent or LLM nodes, with its model and key: one extra short model call per answer.</span>
+                  </div>
+                  <Switch aria-label="Follow-up prompts" checked={followUp.enabled} disabled={!modelNodes.length} onCheckedChange={(checked) => patch({ followUpPrompts: { ...followUp, enabled: checked } })} />
+                </div>
+                {!modelNodes.length && <p className="text-xs text-muted-foreground">Add an Agent or LLM node first.</p>}
+                {followUp.enabled && modelNodes.length > 0 && <>
+                  <div className="grid gap-1">
+                    <Label htmlFor="follow-up-node">Model from</Label>
+                    <Select onValueChange={(value) => patch({ followUpPrompts: { ...followUp, nodeId: String(value ?? "") } })} value={modelNodes.some((node) => node.id === followUp.nodeId) ? followUp.nodeId : modelNodes[0].id}>
+                      <SelectTrigger className="w-full" id="follow-up-node"><SelectValue>{(value: string) => modelNodes.find((node) => node.id === value)?.label ?? value}</SelectValue></SelectTrigger>
+                      <SelectContent>{modelNodes.map((node) => <SelectItem key={node.id} value={node.id}>{node.label}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="follow-up-instructions">Instructions (optional)</Label>
+                    <Textarea className="min-h-14 text-xs" id="follow-up-instructions" maxLength={1000} onChange={(event) => patch({ followUpPrompts: { ...followUp, instructions: event.target.value } })} placeholder="Suggest up to 3 short follow-up questions the user is likely to ask next." value={followUp.instructions} />
+                  </div>
+                </>}
               </div>
               <Row detail="Thumbs up or down on each answer, saved with the message." title="Chat feedback"><Switch checked={config.chatFeedback} onCheckedChange={(checked) => patch({ chatFeedback: checked })} /></Row>
               <div className="grid gap-2 rounded-lg border p-3">
