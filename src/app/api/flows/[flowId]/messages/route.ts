@@ -2,7 +2,7 @@ import { CONVERSATIONS_PAGE_SIZE, readConversationFilters, readPage } from "@/li
 import { deleteConversations, listConversations } from "@/lib/server/chat-messages";
 import { errorJson, errorResponse } from "@/lib/server/errors";
 import { getFlow } from "@/lib/server/flows";
-import { getSession } from "@/lib/server/session";
+import { getSession, requirePermission } from "@/lib/server/session";
 
 export const runtime = "nodejs";
 
@@ -29,6 +29,7 @@ export async function DELETE(request: Request, { params }: RouteContext) {
   try {
     const session = await getSession();
     if (!session) return errorJson(401, "Authentication required");
+    requirePermission(session, "flows:write");
     const { flowId } = await params;
     if (!await getFlow(session.workspaceId, flowId)) return errorJson(404, "Flow not found");
     const chatId = new URL(request.url).searchParams.get("chatId")?.trim() || undefined;

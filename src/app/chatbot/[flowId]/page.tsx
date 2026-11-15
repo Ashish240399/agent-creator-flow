@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Script from "next/script";
 import { createElement } from "react";
 import { readFlowConfig } from "@/lib/agentflow/flow-config";
+import { can } from "@/lib/agentflow/permissions";
 import { getFlowById } from "@/lib/server/flows";
 import { getSession } from "@/lib/server/session";
 
@@ -15,7 +16,8 @@ async function pageAccess(flowId: string) {
   if (!flow) return { flow: null, allowed: false };
   const config = readFlowConfig(flow.config);
   const session = await getSession().catch(() => null);
-  const owner = session?.workspaceId === flow.workspaceId;
+  // Members who may run flows; the prediction API refuses viewers the same way.
+  const owner = session?.workspaceId === flow.workspaceId && can(session.role, "flows:run");
   return { flow, config, allowed: owner || (config.isPublic && !config.apiKeyId) };
 }
 

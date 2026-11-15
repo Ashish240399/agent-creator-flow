@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { retrieveStoreChunks } from "@/lib/server/document-stores";
 import { errorJson, errorResponse } from "@/lib/server/errors";
-import { getSession } from "@/lib/server/session";
+import { getSession, requirePermission } from "@/lib/server/session";
 
 export const runtime = "nodejs";
 type Context = { params: Promise<{ storeId: string }> };
@@ -11,6 +11,7 @@ export async function POST(request: Request, { params }: Context) {
   try {
     const session = await getSession();
     if (!session) return errorJson(401, "Authentication required");
+    requirePermission(session, "flows:run");
     const input = schema.parse(await request.json());
     return Response.json({ chunks: await retrieveStoreChunks(session.workspaceId, [(await params).storeId], input.query, input.topK, input.metadataFilter) });
   } catch (error) { return errorResponse(error); }

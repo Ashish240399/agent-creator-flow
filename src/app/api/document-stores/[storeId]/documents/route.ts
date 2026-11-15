@@ -2,7 +2,7 @@ import { after } from "next/server";
 import { listStoreDocuments, processLoaderInBackground } from "@/lib/server/document-stores";
 import { readLoaderRequest } from "@/lib/server/loader-requests";
 import { errorJson, errorResponse } from "@/lib/server/errors";
-import { getSession } from "@/lib/server/session";
+import { getSession, requirePermission } from "@/lib/server/session";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -24,6 +24,7 @@ export async function POST(request: Request, { params }: Context) {
   try {
     const session = await getSession();
     if (!session) return errorJson(401, "Authentication required");
+    requirePermission(session, "resources:write");
     const { input, options } = await readLoaderRequest(request);
     const result = await processLoaderInBackground(background, session.workspaceId, (await params).storeId, input, options);
     return Response.json(result, { status: 202 });

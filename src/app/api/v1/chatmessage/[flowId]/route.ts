@@ -32,7 +32,7 @@ export async function DELETE(request: Request, { params }: Context) {
   try {
     const { flowId } = await params;
     const filters = query(request);
-    const { workspaceId } = await authorizeFlowOwnerRequest(request, flowId);
+    const { workspaceId } = await authorizeFlowOwnerRequest(request, flowId, "flows:write");
     const deleted = await deleteChatMessages(workspaceId, flowId, filters);
     return Response.json({ deleted });
   } catch (error) {

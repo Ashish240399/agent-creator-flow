@@ -1,6 +1,7 @@
 import "server-only";
 
 import { clientIp, domainCheckPasses, originAllowed, readFlowConfig, type FlowConfig } from "@/lib/agentflow/flow-config";
+import { can, type Permission } from "@/lib/agentflow/permissions";
 import type { FlowRecord } from "@/lib/agentflow/types";
 import { bearerToken, verifyFlowApiKey } from "@/lib/server/api-keys";
 import { AppError } from "@/lib/server/errors";
@@ -51,7 +52,8 @@ export async function authorizeFlowRequest(request: Request, flowId: string, opt
   const config = readFlowConfig(flow.config);
 
   const session = await getSession();
-  if (session && session.workspaceId === flow.workspaceId) {
+  // A member who may run flows uses the test chat as the owner would. Viewers are treated like any outside caller.
+  if (session && session.workspaceId === flow.workspaceId && can(session.role, "flows:run")) {
     return { flow, config, workspaceId: flow.workspaceId, internal: true, corsHeaders: {} };
   }
 
@@ -89,11 +91,14 @@ export async function authorizeFlowRequest(request: Request, flowId: string, opt
  * For APIs that read or delete stored conversations: the owner's own session, or the flow's API key.
  * Being public is not enough, because anyone could then read everyone's chats. Server-to-server only: no CORS.
  */
-export async function authorizeFlowOwnerRequest(request: Request, flowId: string): Promise<{ flow: FlowRecord; workspaceId: string }> {
+export async function authorizeFlowOwnerRequest(request: Request, flowId: string, permission: Permission = "workspace:read"): Promise<{ flow: FlowRecord; workspaceId: string }> {
   const flow = await getFlowById(flowId);
   if (!flow) throw new AppError("Flow not found", 404);
   const session = await getSession();
-  if (session && session.workspaceId === flow.workspaceId) return { flow, workspaceId: flow.workspaceId };
+  if (session && session.workspaceId === flow.workspaceId) {
+    if (!can(session.role, permission)) throw new AppError(`Your role (${session.role}) can't do this in this workspace`, 403);
+    return { flow, workspaceId: flow.workspaceId };
+  }
   const config = readFlowConfig(flow.config);
   if (!config.apiKeyId) throw new AppError("Assign an API key to this flow in its Configuration to use this API", 401);
   if (!await verifyFlowApiKey(flow.workspaceId, config.apiKeyId, bearerToken(request))) throw new AppError("Missing or invalid API key", 401);

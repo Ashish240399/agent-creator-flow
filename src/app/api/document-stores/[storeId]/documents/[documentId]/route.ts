@@ -2,7 +2,7 @@ import { after } from "next/server";
 import { deleteStoreDocument, processLoaderInBackground } from "@/lib/server/document-stores";
 import { readLoaderRequest } from "@/lib/server/loader-requests";
 import { errorJson, errorResponse } from "@/lib/server/errors";
-import { getSession } from "@/lib/server/session";
+import { getSession, requirePermission } from "@/lib/server/session";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -16,6 +16,7 @@ export async function PUT(request: Request, { params }: Context) {
   try {
     const session = await getSession();
     if (!session) return errorJson(401, "Authentication required");
+    requirePermission(session, "resources:write");
     const { storeId, documentId } = await params;
     const { input, options } = await readLoaderRequest(request);
     return Response.json(await processLoaderInBackground(background, session.workspaceId, storeId, input, options, documentId), { status: 202 });
@@ -26,6 +27,7 @@ export async function DELETE(_request: Request, { params }: Context) {
   try {
     const session = await getSession();
     if (!session) return errorJson(401, "Authentication required");
+    requirePermission(session, "resources:write");
     const { storeId, documentId } = await params;
     await deleteStoreDocument(session.workspaceId, storeId, documentId);
     return Response.json({ success: true });

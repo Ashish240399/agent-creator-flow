@@ -359,6 +359,9 @@ export function AgentBuilder() {
   const [savedTemplateName, setSavedTemplateName] = useState("");
   // Whether the server lets flows fall back to its own model keys (ALLOW_SERVER_MODEL_KEYS).
   const [serverModelKeys, setServerModelKeys] = useState(false);
+  /** What the signed-in user's role allows in this workspace (from /api/auth/me). Signed out: preview, all allowed. */
+  const [permissions, setPermissions] = useState<string[] | null>(null);
+  const canWrite = !permissions || permissions.includes("flows:write");
   const [flowConfig, setFlowConfig] = useState<FlowConfig>(DEFAULT_FLOW_CONFIG);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -443,6 +446,7 @@ export function AgentBuilder() {
       const session = await sessionResponse.json();
       setUser(session.user);
       setServerModelKeys(session.serverModelKeys === true);
+      setPermissions(Array.isArray(session.permissions) ? session.permissions : null);
       const [response, credentialsResponse, variablesResponse, storesResponse, toolsResponse] = await Promise.all([
         fetch("/api/flows", { cache: "no-store" }),
         fetch("/api/credentials", { cache: "no-store" }),
@@ -646,6 +650,10 @@ export function AgentBuilder() {
   };
 
   const saveFlow = async (): Promise<string | null> => {
+    if (!canWrite) {
+      setWorkspaceError("You can view this workspace's flows but your role can't change or run them. Ask an admin for the Editor role.");
+      return null;
+    }
     if (!user) {
       setAuthOpen(true);
       return null;
@@ -877,6 +885,7 @@ export function AgentBuilder() {
             <span>{user ? "My workspace" : "Preview workspace"}</span>
             <ChevronDown aria-hidden="true" className="size-3.5" />
           </div>
+          {!canWrite && <Badge className="shrink-0" title="Your role can view flows but not change or run them" variant="secondary">View only</Badge>}
         </div>
 
         <div className="flex min-w-0 flex-1 items-center justify-center gap-2.5 max-[720px]:justify-start max-[720px]:gap-1">

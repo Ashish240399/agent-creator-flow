@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { callWorkspaceTool, codeVariableNames, getWorkspaceTool } from "@/lib/server/workspace-tools";
 import { errorJson, errorResponse } from "@/lib/server/errors";
-import { getSession } from "@/lib/server/session";
+import { getSession, requirePermission } from "@/lib/server/session";
 import { resolveWorkspaceVariables } from "@/lib/server/workspace-resources";
 
 export const runtime = "nodejs";
@@ -11,6 +11,7 @@ const schema = z.object({ actionName: z.string().max(120).optional(), arguments:
 export async function POST(request: Request, { params }: Context) {
   try {
     const session = await getSession(); if (!session) return errorJson(401, "Authentication required");
+    requirePermission(session, "flows:run");
     const input = schema.parse(await request.json());
     const tool = await getWorkspaceTool(session.workspaceId, (await params).toolId);
     const names = new Set<string>();

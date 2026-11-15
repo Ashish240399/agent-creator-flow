@@ -1,5 +1,5 @@
 import { errorResponse } from "@/lib/server/errors";
-import { getSession } from "@/lib/server/session";
+import { getSession, requirePermission } from "@/lib/server/session";
 import { deleteTemplate, getTemplate } from "@/lib/server/templates";
 
 export const runtime = "nodejs";
@@ -23,6 +23,7 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
   try {
     const session = await getSession();
     if (!session) return Response.json({ error: "Authentication required" }, { status: 401 });
+    requirePermission(session, "flows:write");
     const { templateId } = await params;
     await deleteTemplate(session.workspaceId, templateId);
     return Response.json({ success: true });

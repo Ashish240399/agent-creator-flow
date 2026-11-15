@@ -1,7 +1,7 @@
 import { FlowImportError, MAX_FLOW_IMPORT_BYTES, parseFlowImport } from "@/lib/agentflow/flow-transfer";
 import { createFlow } from "@/lib/server/flows";
 import { errorJson, errorResponse } from "@/lib/server/errors";
-import { getSession } from "@/lib/server/session";
+import { getSession, requirePermission } from "@/lib/server/session";
 
 export const runtime = "nodejs";
 
@@ -13,6 +13,7 @@ export async function POST(request: Request) {
   try {
     const session = await getSession();
     if (!session) return Response.json({ error: "Authentication required" }, { status: 401 });
+    requirePermission(session, "flows:write");
     const declared = Number(request.headers.get("content-length") ?? 0);
     if (declared > MAX_FLOW_IMPORT_BYTES) return errorJson(413, "The file is larger than 2 MB");
     const text = await readTextWithLimit(request, MAX_FLOW_IMPORT_BYTES);

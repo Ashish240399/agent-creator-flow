@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { errorJson, errorResponse } from "@/lib/server/errors";
 import { deleteExecutions, executionFilterSchema, listExecutions } from "@/lib/server/executions";
-import { getSession } from "@/lib/server/session";
+import { getSession, requirePermission } from "@/lib/server/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +24,7 @@ export async function DELETE(request: Request) {
   try {
     const session = await getSession();
     if (!session) return errorJson(401, "Authentication required");
+    requirePermission(session, "flows:write");
     const { ids } = bulkDeleteSchema.parse(await request.json());
     return Response.json({ deleted: await deleteExecutions(session.workspaceId, ids) });
   } catch (error) { return errorResponse(error); }

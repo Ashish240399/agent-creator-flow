@@ -1,6 +1,6 @@
 import { refreshDocumentStore } from "@/lib/server/document-stores";
 import { errorJson, errorResponse } from "@/lib/server/errors";
-import { getSession } from "@/lib/server/session";
+import { getSession, requirePermission } from "@/lib/server/session";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -11,6 +11,7 @@ export async function POST(request: Request, { params }: Context) {
   try {
     const session = await getSession();
     if (!session) return errorJson(401, "Authentication required");
+    requirePermission(session, "resources:write");
     const body: unknown = await request.json().catch(() => ({}));
     const items = typeof body === "object" && body !== null && Array.isArray((body as { items?: unknown }).items) ? (body as { items: unknown[] }).items : [];
     const overrides: Record<string, unknown> = {};

@@ -1,7 +1,7 @@
 import { createDocumentStore, getDocumentStore, processLoader, type LoaderInput } from "@/lib/server/document-stores";
 import { AppError, errorJson, errorResponse } from "@/lib/server/errors";
 import { readUploadForm } from "@/lib/server/loader-requests";
-import { getSession } from "@/lib/server/session";
+import { getSession, requirePermission } from "@/lib/server/session";
 import { getDatabase } from "@/lib/server/mongo";
 import type { UpsertCounts } from "@/lib/agentflow/document-config";
 
@@ -36,6 +36,7 @@ export async function POST(request: Request, { params }: Context) {
   try {
     const session = await getSession();
     if (!session) return errorJson(401, "Authentication required");
+    requirePermission(session, "resources:write");
     const workspaceId = session.workspaceId;
     let storeId = (await params).storeId;
 
